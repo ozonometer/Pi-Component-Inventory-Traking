@@ -4,37 +4,120 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Electronics Inventory{% endblock %}</title>
+    <script src="{{ url_for('static', filename='layout.js') }}"></script>
     <style>
-        :root { color-scheme: light; font-family: system-ui, sans-serif; color: #17212b; background: #f3f6f8; }
-        body { margin: 0 auto; padding: 1.5rem 1rem 3rem; }
-        a { color: #075985; }
-        .button, button { display: inline-block; border: 0; border-radius: 0.35rem; padding: 0.65rem 0.9rem; background: #075985; color: white; font: inherit; text-decoration: none; cursor: pointer; }
-        button.secondary, .button.secondary { background: #52616b; }
-        button.danger { background: #a52828; }
-        .category-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 1rem; margin-top: 1.5rem; }
-        .category-button { min-height: 3rem; display: flex; align-items: center; justify-content: center; text-align: center; font-weight: 650; }
-        .panel { background: white; border: 1px solid #d6dee4; border-radius: 0.5rem; padding: 1rem; margin: 1rem 0; }
-        .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.9rem; }
-        label { display: block; font-weight: 600; }
-        input, textarea, select { box-sizing: border-box; display: block; width: 100%; margin-top: 0.35rem; padding: 0.6rem; border: 1px solid #8997a1; border-radius: 0.3rem; font: inherit; }
+        :root {
+            color-scheme: dark;
+            font-family: "Lucida Console", "Courier New", monospace;
+            color: #c4f6c1;
+            background: #080e0b;
+            line-height: 1.5;
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; padding: 2rem 1rem; }
+        .terminal {
+            max-width: 1200px;
+            min-height: calc(100vh - 4rem);
+            margin: auto;
+            border: 2px solid #72c77a;
+            background: #101d14;
+            box-shadow: 0 0 0 5px #080e0b, 0 0 0 7px #31583a;
+        }
+        .full-width .terminal { max-width: none; }
+        .terminal-header, .terminal-footer {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            gap: 0.25rem 1rem;
+            padding: 0.5rem 1rem;
+            color: #101d14;
+            background: #8ad48d;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+        .terminal-footer { border-top: 1px solid #72c77a; color: #9dde9e; background: #192e1e; font-size: 0.8rem; }
+        main { padding: 1.5rem clamp(1rem, 3vw, 2.5rem) 2.5rem; }
+        h1, h2 { color: #d7ffd3; text-transform: uppercase; letter-spacing: 0.05em; }
+        h1 { margin: 1rem 0 0.5rem; font-size: clamp(1.4rem, 4vw, 2rem); }
+        h2 { margin: 0 0 1rem; font-size: 1.05rem; }
+        h2::before { content: "[ "; color: #72c77a; }
+        h2::after { content: " ]"; color: #72c77a; }
+        a { color: #b7f5a9; }
+        a:hover { color: #fff; }
+        :focus-visible { outline: 3px solid #f6db86; outline-offset: 3px; }
+        .button, button {
+            display: inline-block;
+            border: 1px solid #8ad48d;
+            border-radius: 0;
+            padding: 0.55rem 0.85rem;
+            background: #264e2e;
+            color: #e1ffdc;
+            font: inherit;
+            text-decoration: none;
+            cursor: pointer;
+        }
+        .button:hover, button:hover { background: #a1e4a0; color: #102015; }
+        button.secondary, .button.secondary { background: transparent; }
+        button.secondary:hover, .button.secondary:hover { background: #a1e4a0; color: #102015; }
+        button.danger { border-color: #f1b1a2; color: #ffd1c5; background: #51251f; }
+        button.danger:hover { background: #ffd1c5; color: #32140f; }
+        .menu-intro { color: #9cc9a0; }
+        .category-grid { display: grid; gap: 0.5rem; max-width: 45rem; margin-top: 1.5rem; }
+        .category-button { display: flex; align-items: center; gap: 1rem; min-height: 3.25rem; font-weight: bold; }
+        .menu-number { color: #101d14; background: #a1e4a0; padding: 0 0.35rem; }
+        .category-button:hover .menu-number { color: #e1ffdc; background: #264e2e; }
+        .menu-arrow { margin-left: auto; }
+        .panel { border: 1px solid #609e68; padding: 1rem; margin: 1.25rem 0; background: #14251a; }
+        summary { color: #d7ffd3; font-size: 1.05rem; font-weight: bold; text-transform: uppercase; cursor: pointer; }
+        summary::marker { color: #72c77a; }
+        .search-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem; }
+        .search-controls > label { flex: 1 1 16rem; }
+        .search-controls .actions { flex: 0 0 auto; margin-top: 0; }
+        .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 0.9rem; }
+        label { display: block; font-weight: bold; }
+        input, textarea, select {
+            display: block;
+            width: 100%;
+            margin-top: 0.35rem;
+            padding: 0.6rem;
+            border: 1px solid #72a977;
+            border-radius: 0;
+            background: #09140d;
+            color: #e1ffdc;
+            font: inherit;
+        }
         textarea { min-height: 5rem; resize: vertical; }
         .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 1rem; }
         .actions form { margin: 0; }
-        .error { padding: 0.75rem; border-left: 4px solid #a52828; background: #fff0f0; }
-        .table-wrap { overflow-x: auto; }
-        table { width: 100%; border-collapse: collapse; background: white; }
-        th, td { padding: 0.7rem; border-bottom: 1px solid #d6dee4; text-align: left; vertical-align: top; }
-        th { background: #e8eef2; }
-        td.notes { white-space: pre-wrap; min-width: 150px; }
+        .error { padding: 0.75rem; border: 1px solid #f1b1a2; color: #ffd1c5; background: #51251f; }
+        .table-wrap { overflow-x: auto; border: 1px solid #609e68; }
+        table { width: 100%; border-collapse: collapse; background: #101d14; }
+        th, td { padding: 0.7rem; border-bottom: 1px solid #406a47; text-align: left; vertical-align: top; }
+        th { color: #e1ffdc; background: #264e2e; }
+        td.notes, td.description { white-space: pre-wrap; min-width: 150px; overflow-wrap: anywhere; }
+        td .actions { margin-top: 0; }
         @media (max-width: 560px) {
-            body { padding: 1rem 0.75rem 2rem; }
+            body { padding: 0.75rem; }
+            .terminal { min-height: calc(100vh - 1.5rem); }
+            main { padding: 1rem; }
             th, td { padding: 0.5rem; }
         }
     </style>
 </head>
 <body>
-    <main>
-        {% block content %}{% endblock %}
-    </main>
+    <div class="terminal">
+        <header class="terminal-header">
+            <span>PI INVENTORY / ELECTRONICS</span>
+            <span>INVENTORY MANAGEMENT SYSTEM</span>
+            <button id="width-toggle" type="button" aria-label="Toggle page width" aria-pressed="false">Full Screen</button>
+        </header>
+        <main>
+            {% block content %}{% endblock %}
+        </main>
+        <footer class="terminal-footer">
+            <span>PI INVENTORY</span>
+            <span>SELECT AN OPTION TO CONTINUE</span>
+        </footer>
+    </div>
 </body>
 </html>

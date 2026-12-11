@@ -3,11 +3,16 @@
 {% block title %}Electronics Inventory{% endblock %}
 
 {% block content %}
+    <p class="menu-intro">SYSTEM READY &gt; MAIN MENU</p>
     <h1>Electronics Inventory</h1>
-    <p>Choose an inventory category to view and manage its records.</p>
+    <p class="menu-intro">Choose an inventory category to view and manage its records.</p>
     <nav class="category-grid" aria-label="Inventory categories">
         {% for key, label in categories.items() %}
-            <a class="button category-button" href="{{ url_for('inventory', category=key) }}">{{ label }}</a>
+            <a class="button category-button" href="{{ url_for('inventory', category=key) }}">
+                <span class="menu-number" aria-hidden="true">{{ '%02d'|format(loop.index) }}</span>
+                <span>{{ label }}</span>
+                <span class="menu-arrow" aria-hidden="true">&gt;</span>
+            </a>
         {% endfor %}
     </nav>
 {% endblock %}

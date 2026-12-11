@@ -31,6 +31,67 @@ class InventoryAppTests(unittest.TestCase):
         values.update(overrides)
         return self.client.post(f"/inventory/{category}/add", data=values)
 
+    def test_add_form_is_collapsed_and_reopens_with_validation_feedback(self):
+        """Keep the add form closed on listings and reveal errors with submitted values."""
+        for category in CATEGORIES:
+            with self.subTest(category=category):
+                response = self.client.get(f"/inventory/{category}")
+                self.assertEqual(200, response.status_code)
+                self.assertIn(b"<details>", response.data)
+                self.assertNotIn(b"<details open>", response.data)
+
+        response = self.add_record(
+            "diodes",
+            name="",
+            description="Retained description",
+            location="Retained location",
+            notes="Retained notes",
+        )
+        self.assertEqual(400, response.status_code)
+        self.assertIn(b"<details open>", response.data)
+        self.assertIn(b"Name is required.", response.data)
+        self.assertIn(b'value="Retained location"', response.data)
+        self.assertIn(b"Retained description", response.data)
+        self.assertIn(b"Retained notes", response.data)
+
+    def test_search_button_and_clear_link_follow_search_field(self):
+        """Place search actions beside the input and retain clear-search behavior."""
+        listing = self.client.get("/inventory/diodes")
+        searched = self.client.get("/inventory/diodes?q=1N4148")
+        for response in (listing, searched):
+            with self.subTest(path=response.request.path, query=response.request.query_string):
+                self.assertEqual(200, response.status_code)
+                start = response.data.index(b'class="search-controls"')
+                end = response.data.index(b"</div>", start)
+                controls = response.data[start:end]
+                self.assertLess(controls.index(b'id="search"'), controls.index(b">Search</button>"))
+                self.assertIn(b"class=\"actions\"", controls)
+        self.assertNotIn(b"Clear search", listing.data)
+        self.assertIn(b"Clear search", searched.data)
+
+    def test_width_toggle_is_available_on_all_pages(self):
+        """Verify the shared layout control and both width styles on every page."""
+        self.add_record("diodes", name="Width toggle test")
+        with self.app.app_context():
+            with get_db() as connection:
+                record_id = connection.execute(
+                    "SELECT id FROM diodes WHERE name = ?", ("Width toggle test",)
+                ).fetchone()[0]
+
+        pages = (
+            self.client.get("/"),
+            self.client.get("/inventory/diodes"),
+            self.client.get(f"/inventory/diodes/{record_id}/edit"),
+        )
+        for response in pages:
+            with self.subTest(path=response.request.path):
+                self.assertEqual(200, response.status_code)
+                self.assertIn(b'id="width-toggle"', response.data)
+                self.assertIn(b'aria-pressed="false">Compact</button>', response.data)
+                self.assertIn(b"/static/layout.js", response.data)
+                self.assertIn(b"max-width: 1200px", response.data)
+                self.assertIn(b".full-width .terminal { max-width: none; }", response.data)
+
     def test_schema_drops_legacy_notes_and_preserves_inventory_on_restart(self):
         """Check schema creation, legacy-table removal, and persisted records."""
         with sqlite3.connect(self.database_path) as connection:
