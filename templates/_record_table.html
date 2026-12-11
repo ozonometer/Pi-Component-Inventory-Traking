@@ -1,6 +1,6 @@
 <table>
     <thead>
-        <tr>{% if show_table_column %}<th scope="col">Table</th>{% endif %}<th scope="col">Name</th><th scope="col">Find Datasheet</th><th scope="col">Description</th><th scope="col">Location</th>{% if show_package %}<th scope="col">Package</th>{% endif %}<th scope="col">Notes</th><th scope="col">Quantity</th><th scope="col"></th></tr>
+        <tr>{% if show_table_column %}<th scope="col">Category</th>{% endif %}<th scope="col">Name</th><th scope="col">Find Datasheet</th><th scope="col">Description</th><th scope="col">Location</th>{% if show_package %}<th scope="col">Package</th>{% endif %}<th scope="col">Notes</th><th scope="col">Quantity</th><th scope="col"></th></tr>
     </thead>
     <tbody>
         {% for record in records %}
@@ -13,7 +13,7 @@
                 {% set delete_dialog_title_id = 'delete-dialog-title-' ~ record.id %}
             {% endif %}
             <tr>
-                {% if show_table_column %}<td><a href="{{ url_for('inventory', category=record_category) }}">{{ record_category }}</a></td>{% endif %}
+                {% if show_table_column %}<td><a href="{{ url_for('inventory', category=record_category) }}">{{ categories[record_category] }}</a></td>{% endif %}
                 <td>{{ record.name }}</td>
                 <td><a class="button secondary" href="https://www.google.com/search?q={{ (record.name ~ ' datasheet')|urlencode }}" target="_blank" rel="noopener noreferrer">Datasheet</a></td>
                 <td class="description">{{ record.description }}</td>

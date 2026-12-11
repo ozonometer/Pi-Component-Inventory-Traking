@@ -186,8 +186,13 @@ class InventoryAppTests(unittest.TestCase):
 
         response = self.client.get("/", query_string={"q": "Cross-category needle"})
         self.assertEqual(200, response.status_code)
+        self.assertIn(b'<details class="panel" open>', response.data)
+        self.assertLess(
+            response.data.index(b'aria-label="Inventory categories"'),
+            response.data.index(b'id="global-search-heading"'),
+        )
         self.assertIn(b'name="q"', response.data)
-        self.assertIn(b"Table", response.data)
+        self.assertIn(b"Category", response.data)
         self.assertIn(b"transistors", response.data)
         self.assertIn(b"modules", response.data)
         self.assertIn(b"Global transistor", response.data)
@@ -206,6 +211,24 @@ class InventoryAppTests(unittest.TestCase):
 
         self.assertNotIn(b"Global transistor", self.client.get("/?q=42").data)
         self.assertNotIn(b"Global module", self.client.get("/?q=7").data)
+
+    def test_homepage_global_search_displays_category_labels_and_links(self):
+        """Show readable category names while linking with their route keys."""
+        for category in CATEGORIES:
+            self.add_record(
+                category,
+                name=f"Global result {category}",
+                description="Category label marker",
+            )
+
+        response = self.client.get("/", query_string={"q": "Category label marker"})
+        self.assertEqual(200, response.status_code)
+        for category, label in CATEGORIES.items():
+            with self.subTest(category=category):
+                self.assertIn(
+                    f'<td><a href="/inventory/{category}">{label}</a></td>'.encode(),
+                    response.data,
+                )
 
     def test_homepage_global_search_only_shows_results_for_nonempty_query(self):
         """Do not turn the homepage into an unfiltered listing without a query."""
@@ -643,6 +666,11 @@ class InventoryAppTests(unittest.TestCase):
         """Verify the homepage links to every configured inventory category."""
         response = self.client.get("/")
         self.assertEqual(200, response.status_code)
+        self.assertIn(b'<details class="panel" open>', response.data)
+        self.assertLess(
+            response.data.index(b'aria-label="Inventory categories"'),
+            response.data.index(b'id="global-search-heading"'),
+        )
         for label in CATEGORIES.values():
             with self.subTest(category=label):
                 self.assertIn(label.encode(), response.data)

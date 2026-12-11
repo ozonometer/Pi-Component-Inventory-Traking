@@ -6,6 +6,18 @@
     <p class="menu-intro">SYSTEM READY &gt; MAIN MENU</p>
     <h1>Electronics Inventory</h1>
     <p class="menu-intro">Choose an inventory category to view and manage its records.</p>
+    <details class="panel" open>
+        <summary>Inventory categories</summary>
+        <nav class="category-grid" aria-label="Inventory categories">
+            {% for key, label in categories.items() %}
+                <a class="button category-button" href="{{ url_for('inventory', category=key) }}">
+                    <span class="menu-number" aria-hidden="true">{{ '%02d'|format(loop.index) }}</span>
+                    <span>{{ label }}</span>
+                    <span class="menu-arrow" aria-hidden="true">&gt;</span>
+                </a>
+            {% endfor %}
+        </nav>
+    </details>
     <section class="panel" aria-labelledby="global-search-heading">
         <h2 id="global-search-heading">Search all records</h2>
         <form method="get" action="{{ url_for('index') }}">
@@ -20,15 +32,6 @@
             </div>
         </form>
     </section>
-    <nav class="category-grid" aria-label="Inventory categories">
-        {% for key, label in categories.items() %}
-            <a class="button category-button" href="{{ url_for('inventory', category=key) }}">
-                <span class="menu-number" aria-hidden="true">{{ '%02d'|format(loop.index) }}</span>
-                <span>{{ label }}</span>
-                <span class="menu-arrow" aria-hidden="true">&gt;</span>
-            </a>
-        {% endfor %}
-    </nav>
     {% if search %}
         <section aria-labelledby="global-results-heading">
             <h2 id="global-results-heading">Global search results ({{ records|length }})</h2>
