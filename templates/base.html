@@ -14,7 +14,7 @@
             line-height: 1.5;
         }
         * { box-sizing: border-box; }
-        body { margin: 0; padding: 2rem 1rem; }
+        body { margin: 0; padding: 2rem 1rem; font-size: 75%; }
         .terminal {
             max-width: 1200px;
             min-height: calc(100vh - 4rem);
@@ -35,11 +35,11 @@
             font-weight: bold;
             text-transform: uppercase;
         }
-        .terminal-footer { border-top: 1px solid #72c77a; color: #9dde9e; background: #192e1e; font-size: 0.8rem; }
+        .terminal-footer { border-top: 1px solid #72c77a; color: #9dde9e; background: #192e1e; font-size: 0.6rem; }
         main { padding: 1.5rem clamp(1rem, 3vw, 2.5rem) 2.5rem; }
         h1, h2 { color: #d7ffd3; text-transform: uppercase; letter-spacing: 0.05em; }
-        h1 { margin: 1rem 0 0.5rem; font-size: clamp(1.4rem, 4vw, 2rem); }
-        h2 { margin: 0 0 1rem; font-size: 1.05rem; }
+        h1 { margin: 1rem 0 0.5rem; font-size: clamp(1.05rem, 3vw, 1.5rem); }
+        h2 { margin: 0 0 1rem; font-size: 0.7875rem; }
         h2::before { content: "[ "; color: #72c77a; }
         h2::after { content: " ]"; color: #72c77a; }
         a { color: #b7f5a9; }
@@ -68,7 +68,7 @@
         .category-button:hover .menu-number { color: #e1ffdc; background: #264e2e; }
         .menu-arrow { margin-left: auto; }
         .panel { border: 1px solid #609e68; padding: 1rem; margin: 1.25rem 0; background: #14251a; }
-        summary { color: #d7ffd3; font-size: 1.05rem; font-weight: bold; text-transform: uppercase; cursor: pointer; }
+        summary { color: #d7ffd3; font-size: 0.7875rem; font-weight: bold; text-transform: uppercase; cursor: pointer; }
         summary::marker { color: #72c77a; }
         .search-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem; }
         .search-controls > label { flex: 1 1 16rem; }
@@ -96,6 +96,8 @@
         th { color: #e1ffdc; background: #264e2e; }
         td.notes, td.description { white-space: pre-wrap; min-width: 150px; overflow-wrap: anywhere; }
         td .actions { margin-top: 0; }
+        .table-wrap th:last-child { text-align: right; }
+        .table-wrap td:last-child > .actions { justify-content: flex-end; }
         @media (max-width: 560px) {
             body { padding: 0.75rem; }
             .terminal { min-height: calc(100vh - 1.5rem); }
