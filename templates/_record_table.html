@@ -1,0 +1,43 @@
+<table>
+    <thead>
+        <tr>{% if show_table_column %}<th scope="col">Table</th>{% endif %}<th scope="col">Name</th><th scope="col">Find Datasheet</th><th scope="col">Description</th><th scope="col">Location</th>{% if show_package %}<th scope="col">Package</th>{% endif %}<th scope="col">Notes</th><th scope="col">Quantity</th><th scope="col"></th></tr>
+    </thead>
+    <tbody>
+        {% for record in records %}
+            {% set record_category = record.category if record.category is defined else category %}
+            {% if show_table_column %}
+                {% set delete_dialog_id = 'delete-dialog-' ~ record_category ~ '-' ~ record.id %}
+                {% set delete_dialog_title_id = 'delete-dialog-title-' ~ record_category ~ '-' ~ record.id %}
+            {% else %}
+                {% set delete_dialog_id = 'delete-dialog-' ~ record.id %}
+                {% set delete_dialog_title_id = 'delete-dialog-title-' ~ record.id %}
+            {% endif %}
+            <tr>
+                {% if show_table_column %}<td><a href="{{ url_for('inventory', category=record_category) }}">{{ record_category }}</a></td>{% endif %}
+                <td>{{ record.name }}</td>
+                <td><a class="button secondary" href="https://www.google.com/search?q={{ (record.name ~ ' datasheet')|urlencode }}" target="_blank" rel="noopener noreferrer">Datasheet</a></td>
+                <td class="description">{{ record.description }}</td>
+                <td>{{ record.location }}</td>
+                {% if show_package %}<td>{% if record_category in package_categories %}{{ record.package }}{% endif %}</td>{% endif %}
+                <td class="notes">{{ record.notes }}</td>
+                <td>{{ record.quantity }}</td>
+                <td>
+                    <div class="actions">
+                        <a class="button secondary" href="{{ url_for('edit_record', category=record_category, record_id=record.id) }}">Edit</a>
+                        <button class="danger" type="button" aria-haspopup="dialog" aria-controls="{{ delete_dialog_id }}" onclick="document.getElementById('{{ delete_dialog_id }}').showModal()">Delete</button>
+                        <dialog id="{{ delete_dialog_id }}" aria-labelledby="{{ delete_dialog_title_id }}">
+                            <h2 id="{{ delete_dialog_title_id }}">Delete record?</h2>
+                            <p class="dialog-message">Are you sure you want to delete <strong>{{ record.name }}</strong>?</p>
+                            <div class="actions">
+                                <form method="dialog"><button class="secondary" type="submit" autofocus>Cancel</button></form>
+                                <form method="post" action="{{ url_for('delete_record', category=record_category, record_id=record.id) }}">
+                                    <button class="danger" type="submit">Delete record</button>
+                                </form>
+                            </div>
+                        </dialog>
+                    </div>
+                </td>
+            </tr>
+        {% endfor %}
+    </tbody>
+</table>

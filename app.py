@@ -19,6 +19,7 @@ CATEGORIES = {
     "transistors": "Transistors",
     "diodes": "Diodes",
     "tubes": "Tubes",
+    "modules": "Modules",
 }
 PACKAGE_CATEGORIES = {"integrated_circuits", "transistors", "diodes"}
 PACKAGE_OPTIONS = ("Through-Hole", "Surface Mount")
@@ -101,8 +102,19 @@ def create_app(test_config=None):
 
     @app.route("/")
     def index():
-        """Render the homepage with links to each inventory category."""
-        return render_template("index.html", categories=CATEGORIES)
+        """Render category links and optional results from a global search."""
+        search = request.args.get("q", "").strip()
+        records = get_global_records(search) if search else []
+        return render_template(
+            "index.html",
+            categories=CATEGORIES,
+            search=search,
+            records=records,
+            package_categories=PACKAGE_CATEGORIES,
+            show_package=any(
+                record["category"] in PACKAGE_CATEGORIES for record in records
+            ),
+        )
 
     @app.route("/inventory/<category>")
     def inventory(category):
@@ -232,6 +244,24 @@ def get_records(category, search):
     sql += " ORDER BY name COLLATE NOCASE, id"
     with get_db() as connection:
         return connection.execute(sql, parameters).fetchall()
+
+
+def get_global_records(search):
+    """Fetch matching records from every category in a single sorted result list."""
+    records = []
+    for category in CATEGORIES:
+        for record in get_records(category, search):
+            global_record = dict(record)
+            global_record["category"] = category
+            records.append(global_record)
+    return sorted(
+        records,
+        key=lambda record: (
+            record["name"].casefold(),
+            record["category"],
+            record["id"],
+        ),
+    )
 
 
 def record_name_exists(connection, name):

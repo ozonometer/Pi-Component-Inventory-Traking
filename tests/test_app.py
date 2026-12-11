@@ -146,6 +146,76 @@ class InventoryAppTests(unittest.TestCase):
         self.assertEqual("_blank", datasheet_link.get("target"))
         self.assertEqual("noopener noreferrer", datasheet_link.get("rel"))
 
+    def test_modules_table_matches_tubes_and_supports_inventory_ui(self):
+        """Create Modules with the Tubes schema and standard category workflows."""
+        self.add_record("modules", name="Power module", description="Regulator")
+
+        with self.app.app_context():
+            with get_db() as connection:
+                modules_columns = {
+                    row[1] for row in connection.execute("PRAGMA table_info(modules)")
+                }
+                tubes_columns = {
+                    row[1] for row in connection.execute("PRAGMA table_info(tubes)")
+                }
+        self.assertEqual(tubes_columns, modules_columns)
+        self.assertNotIn("package", modules_columns)
+
+        response = self.client.get("/inventory/modules?q=Regulator")
+        self.assertEqual(200, response.status_code)
+        self.assertIn(b"Modules", response.data)
+        self.assertIn(b"Power module", response.data)
+        self.assertIn(b"Regulator", response.data)
+        self.assertNotIn(b"Package", response.data)
+
+    def test_homepage_global_search_shows_matching_table_and_category_actions(self):
+        """Search all categories with existing searchable fields and qualified actions."""
+        self.add_record(
+            "transistors",
+            name="Global transistor",
+            description="Cross-category needle",
+            package="Surface Mount",
+            quantity="42",
+        )
+        self.add_record(
+            "modules",
+            name="Global module",
+            notes="Cross-category needle",
+            quantity="7",
+        )
+
+        response = self.client.get("/", query_string={"q": "Cross-category needle"})
+        self.assertEqual(200, response.status_code)
+        self.assertIn(b'name="q"', response.data)
+        self.assertIn(b"Table", response.data)
+        self.assertIn(b"transistors", response.data)
+        self.assertIn(b"modules", response.data)
+        self.assertIn(b"Global transistor", response.data)
+        self.assertIn(b"Global module", response.data)
+        self.assertIn(b"Surface Mount", response.data)
+        self.assertIn(b'href="/inventory/transistors/1/edit"', response.data)
+        self.assertIn(b'href="/inventory/modules/1/edit"', response.data)
+        self.assertIn(b'id="delete-dialog-transistors-1"', response.data)
+        self.assertIn(b'id="delete-dialog-modules-1"', response.data)
+        self.assertIn(b'action="/inventory/transistors/1/delete"', response.data)
+        self.assertIn(b'action="/inventory/modules/1/delete"', response.data)
+
+        package_search = self.client.get("/", query_string={"q": "Surface Mount"})
+        self.assertIn(b"Global transistor", package_search.data)
+        self.assertNotIn(b"Global module", package_search.data)
+
+        self.assertNotIn(b"Global transistor", self.client.get("/?q=42").data)
+        self.assertNotIn(b"Global module", self.client.get("/?q=7").data)
+
+    def test_homepage_global_search_only_shows_results_for_nonempty_query(self):
+        """Do not turn the homepage into an unfiltered listing without a query."""
+        self.add_record("modules", name="Unfiltered module")
+
+        self.assertNotIn(b"Global search results", self.client.get("/").data)
+        empty_results = self.client.get("/?q=does-not-exist")
+        self.assertIn(b"Global search results (0)", empty_results.data)
+        self.assertIn(b"No records matched", empty_results.data)
+
     def test_delete_dialogs_show_record_confirmation_for_all_categories(self):
         """Render an accessible, record-specific confirmation dialog per category."""
         for category in CATEGORIES:
