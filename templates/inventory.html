@@ -78,9 +78,17 @@
                                 <td>
                                     <div class="actions">
                                         <a class="button secondary" href="{{ url_for('edit_record', category=category, record_id=record.id) }}">Edit</a>
-                                        <form method="post" action="{{ url_for('delete_record', category=category, record_id=record.id) }}">
-                                            <button class="danger" type="submit">Delete</button>
-                                        </form>
+                                        <button class="danger" type="button" aria-haspopup="dialog" aria-controls="delete-dialog-{{ record.id }}" onclick="document.getElementById('delete-dialog-{{ record.id }}').showModal()">Delete</button>
+                                        <dialog id="delete-dialog-{{ record.id }}" aria-labelledby="delete-dialog-title-{{ record.id }}">
+                                            <h2 id="delete-dialog-title-{{ record.id }}">Delete record?</h2>
+                                            <p class="dialog-message">Are you sure you want to delete <strong>{{ record.name }}</strong>?</p>
+                                            <div class="actions">
+                                                <form method="dialog"><button class="secondary" type="submit" autofocus>Cancel</button></form>
+                                                <form method="post" action="{{ url_for('delete_record', category=category, record_id=record.id) }}">
+                                                    <button class="danger" type="submit">Delete record</button>
+                                                </form>
+                                            </div>
+                                        </dialog>
                                     </div>
                                 </td>
                             </tr>

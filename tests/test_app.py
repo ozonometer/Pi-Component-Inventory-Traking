@@ -54,6 +54,43 @@ class InventoryAppTests(unittest.TestCase):
         self.assertIn(b"Retained description", response.data)
         self.assertIn(b"Retained notes", response.data)
 
+    def test_delete_dialogs_show_record_confirmation_for_all_categories(self):
+        """Render an accessible, record-specific confirmation dialog per category."""
+        for category in CATEGORIES:
+            with self.subTest(category=category):
+                name = f"Delete confirmation {category} <&"
+                self.add_record(category, name=name)
+                with self.app.app_context():
+                    with get_db() as connection:
+                        record_id = connection.execute(
+                            f"SELECT id FROM {category} WHERE name = ?", (name,)
+                        ).fetchone()[0]
+                response = self.client.get(f"/inventory/{category}")
+
+                self.assertEqual(200, response.status_code)
+                dialog_id = f"delete-dialog-{record_id}"
+                title_id = f"delete-dialog-title-{record_id}"
+                self.assertIn(
+                    f'aria-controls="{dialog_id}"'.encode(), response.data
+                )
+                self.assertIn(
+                    f'<dialog id="{dialog_id}" aria-labelledby="{title_id}">'.encode(),
+                    response.data,
+                )
+                self.assertIn(
+                    f'<h2 id="{title_id}">Delete record?</h2>'.encode(), response.data
+                )
+                self.assertIn(
+                    f"Are you sure you want to delete <strong>Delete confirmation {category} &lt;&amp;</strong>?".encode(),
+                    response.data,
+                )
+                self.assertIn(
+                    f'<form method="post" action="/inventory/{category}/{record_id}/delete">'.encode(),
+                    response.data,
+                )
+                self.assertIn(b'<form method="dialog">', response.data)
+                self.assertNotIn(b"onsubmit=\"return confirm(", response.data)
+
     def test_search_button_and_clear_link_follow_search_field(self):
         """Place search actions beside the input and retain clear-search behavior."""
         listing = self.client.get("/inventory/diodes")

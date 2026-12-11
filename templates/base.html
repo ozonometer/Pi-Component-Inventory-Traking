@@ -89,6 +89,19 @@
         textarea { min-height: 5rem; resize: vertical; }
         .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 1rem; }
         .actions form { margin: 0; }
+        dialog {
+            width: min(32rem, calc(100vw - 2rem));
+            max-height: calc(100vh - 2rem);
+            overflow-y: auto;
+            padding: 1.25rem;
+            border: 2px solid #72c77a;
+            color: #c4f6c1;
+            background: #101d14;
+            box-shadow: 0 0 0 5px #080e0b, 0 0 0 7px #31583a;
+        }
+        dialog::backdrop { background: rgb(0 0 0 / 75%); }
+        dialog h2 { margin-top: 0; }
+        .dialog-message { overflow-wrap: anywhere; }
         .error { padding: 0.75rem; border: 1px solid #f1b1a2; color: #ffd1c5; background: #51251f; }
         .table-wrap { overflow-x: auto; border: 1px solid #609e68; }
         table { width: 100%; border-collapse: collapse; background: #101d14; }
