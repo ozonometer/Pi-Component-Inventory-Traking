@@ -22,13 +22,13 @@
     </section>
 
     <section class="panel" aria-labelledby="add-heading">
-        <details{% if error %} open{% endif %}>
+        <details{% if error or duplicate_name %} open{% endif %}>
             <summary id="add-heading">Add a record</summary>
             {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-            <form method="post" action="{{ url_for('add_record', category=category) }}">
+            <form method="post" action="{{ url_for('add_record', category=category) }}" data-add-record-form>
                 <div class="field-grid">
                     <label for="add-name">Name
-                        <input id="add-name" name="name" value="{{ values.name }}" required>
+                        <input id="add-name" name="name" value="{{ values.name }}" data-name-check-url="{{ url_for('check_record_name', category=category) }}" required>
                     </label>
                     <label for="add-description">Description
                         <textarea id="add-description" name="description">{{ values.description }}</textarea>
@@ -56,6 +56,15 @@
                 <div class="actions"><button type="submit">Add record</button></div>
             </form>
         </details>
+        <dialog id="duplicate-name-dialog" aria-labelledby="duplicate-name-dialog-title" data-open-on-load="{{ 'true' if duplicate_name else 'false' }}">
+            <h2 id="duplicate-name-dialog-title">Record with the same name already exists</h2>
+            <div class="actions">
+                <form method="dialog"><button class="secondary" type="submit" autofocus>OK</button></form>
+            </div>
+        </dialog>
+        {% if duplicate_name %}
+            <noscript><p class="error" role="alert">Record with the same name already exists.</p></noscript>
+        {% endif %}
     </section>
 
     <section aria-labelledby="records-heading">
@@ -64,12 +73,13 @@
             <div class="table-wrap">
                 <table>
                     <thead>
-                        <tr><th scope="col">Name</th><th scope="col">Description</th><th scope="col">Location</th>{% if category in package_categories %}<th scope="col">Package</th>{% endif %}<th scope="col">Notes</th><th scope="col">Quantity</th><th scope="col"></th></tr>
+                        <tr><th scope="col">Name</th><th scope="col">Find Datasheet</th><th scope="col">Description</th><th scope="col">Location</th>{% if category in package_categories %}<th scope="col">Package</th>{% endif %}<th scope="col">Notes</th><th scope="col">Quantity</th><th scope="col"></th></tr>
                     </thead>
                     <tbody>
                         {% for record in records %}
                             <tr>
                                 <td>{{ record.name }}</td>
+                                <td><a class="button secondary" href="https://www.google.com/search?q={{ (record.name ~ ' datasheet')|urlencode }}" target="_blank" rel="noopener noreferrer">Datasheet</a></td>
                                 <td class="description">{{ record.description }}</td>
                                 <td>{{ record.location }}</td>
                                 {% if category in package_categories %}<td>{{ record.package }}</td>{% endif %}
@@ -100,4 +110,5 @@
             <p>{% if search %}No records matched “{{ search }}”.{% else %}No records yet.{% endif %}</p>
         {% endif %}
     </section>
+    <script src="{{ url_for('static', filename='add_record.js') }}" defer></script>
 {% endblock %}

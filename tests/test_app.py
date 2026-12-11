@@ -2,6 +2,8 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from html.parser import HTMLParser
+from urllib.parse import parse_qs, urlsplit
 
 from app import CATEGORIES, MAX_QUANTITY, PACKAGE_CATEGORIES, PACKAGE_OPTIONS, create_app, get_db
 
@@ -53,6 +55,96 @@ class InventoryAppTests(unittest.TestCase):
         self.assertIn(b'value="Retained location"', response.data)
         self.assertIn(b"Retained description", response.data)
         self.assertIn(b"Retained notes", response.data)
+
+    def test_name_check_finds_case_and_whitespace_matches_across_categories(self):
+        """Check trimmed, case-insensitive names across all inventory tables."""
+        self.add_record("integrated_circuits", name="2N2222")
+
+        duplicate = self.client.get(
+            "/inventory/transistors/name-exists", query_string={"name": "  2n2222  "}
+        )
+        available = self.client.get(
+            "/inventory/transistors/name-exists", query_string={"name": "2N2222A"}
+        )
+
+        self.assertEqual(200, duplicate.status_code)
+        self.assertEqual({"exists": True}, duplicate.get_json())
+        self.assertEqual({"exists": False}, available.get_json())
+        self.assertEqual(
+            404, self.client.get("/inventory/unknown/name-exists").status_code
+        )
+
+    def test_duplicate_add_shows_ok_dialog_and_preserves_values_for_all_categories(self):
+        """Reject matching names globally while keeping submitted form values visible."""
+        self.add_record("integrated_circuits", name="2N2222")
+
+        for category in CATEGORIES:
+            with self.subTest(category=category):
+                response = self.add_record(
+                    category,
+                    name="  2n2222  ",
+                    description="Retained duplicate description",
+                    location="Retained duplicate location",
+                    notes="Retained duplicate notes",
+                )
+
+                self.assertEqual(409, response.status_code)
+                self.assertIn(b'<dialog id="duplicate-name-dialog"', response.data)
+                self.assertIn(b'data-open-on-load="true"', response.data)
+                self.assertIn(
+                    b"Record with the same name already exists", response.data
+                )
+                self.assertIn(b"<noscript>", response.data)
+                self.assertIn(b">OK</button>", response.data)
+                self.assertIn(b'value="2n2222"', response.data)
+                self.assertIn(b"Retained duplicate description", response.data)
+                self.assertIn(b"Retained duplicate location", response.data)
+                self.assertIn(b"Retained duplicate notes", response.data)
+
+        with self.app.app_context():
+            with get_db() as connection:
+                self.assertEqual(
+                    1,
+                    sum(
+                        connection.execute(
+                            f"SELECT COUNT(*) FROM {table}"
+                        ).fetchone()[0]
+                        for table in CATEGORIES
+                    ),
+                )
+
+        self.assertEqual(302, self.add_record("tubes", name="Unique record").status_code)
+
+    def test_results_include_encoded_google_datasheet_search_link(self):
+        """Search Google for each record's name plus datasheet in a safe new tab."""
+        name = "2N2222 & AC/DC"
+        self.add_record("transistors", name=name)
+        response = self.client.get("/inventory/transistors")
+
+        class LinkCollector(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.links = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag == "a":
+                    self.links.append(dict(attrs))
+
+        parser = LinkCollector()
+        parser.feed(response.get_data(as_text=True))
+        datasheet_link = next(
+            link
+            for link in parser.links
+            if link.get("href", "").startswith("https://www.google.com/search?")
+        )
+
+        self.assertIn(b"Find Datasheet", response.data)
+        self.assertEqual(
+            f"{name} datasheet",
+            parse_qs(urlsplit(datasheet_link["href"]).query)["q"][0],
+        )
+        self.assertEqual("_blank", datasheet_link.get("target"))
+        self.assertEqual("noopener noreferrer", datasheet_link.get("rel"))
 
     def test_delete_dialogs_show_record_confirmation_for_all_categories(self):
         """Render an accessible, record-specific confirmation dialog per category."""

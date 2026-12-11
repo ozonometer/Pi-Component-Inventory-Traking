@@ -2,7 +2,16 @@ import os
 import sqlite3
 from contextlib import contextmanager
 
-from flask import Flask, abort, current_app, redirect, render_template, request, url_for
+from flask import (
+    Flask,
+    abort,
+    current_app,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    url_for,
+)
 
 
 CATEGORIES = {
@@ -103,6 +112,15 @@ def create_app(test_config=None):
         records = get_records(category, search)
         return render_inventory(category, category_name, records, search)
 
+    @app.route("/inventory/<category>/name-exists")
+    def check_record_name(category):
+        """Return whether a trimmed record name is already present in inventory."""
+        get_category_name(category)
+        name = request.args.get("name", "").strip()
+        with get_db() as connection:
+            exists = record_name_exists(connection, name)
+        return jsonify(exists=exists)
+
     @app.route("/inventory/<category>/add", methods=["POST"])
     def add_record(category):
         """Validate and insert a record, showing form errors when invalid."""
@@ -120,11 +138,23 @@ def create_app(test_config=None):
         placeholders = ", ".join("?" for _ in fields)
         timestamp = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
         with get_db() as connection:
-            connection.execute(
-                f"INSERT INTO {category} ({columns}, created, updated) "
-                f"VALUES ({placeholders}, {timestamp}, {timestamp})",
-                tuple(values[field] for field in fields),
-            )
+            connection.execute("BEGIN IMMEDIATE")
+            duplicate_name = record_name_exists(connection, values["name"])
+            if not duplicate_name:
+                connection.execute(
+                    f"INSERT INTO {category} ({columns}, created, updated) "
+                    f"VALUES ({placeholders}, {timestamp}, {timestamp})",
+                    tuple(values[field] for field in fields),
+                )
+        if duplicate_name:
+            return render_inventory(
+                category,
+                category_name,
+                get_records(category, ""),
+                "",
+                values,
+                duplicate_name=True,
+            ), 409
         return redirect(url_for("inventory", category=category))
 
     @app.route("/inventory/<category>/<int:record_id>/edit", methods=["GET", "POST"])
@@ -204,6 +234,20 @@ def get_records(category, search):
         return connection.execute(sql, parameters).fetchall()
 
 
+def record_name_exists(connection, name):
+    """Check every inventory category for a case-insensitive trimmed name match."""
+    if not name:
+        return False
+    for category in CATEGORIES:
+        record = connection.execute(
+            f"SELECT 1 FROM {category} WHERE lower(trim(name)) = lower(?) LIMIT 1",
+            (name.strip(),),
+        ).fetchone()
+        if record is not None:
+            return True
+    return False
+
+
 def get_record(category, record_id):
     """Fetch one category record or abort when the record does not exist."""
     with get_db() as connection:
@@ -225,7 +269,9 @@ def get_record_columns(category):
     return ", ".join(columns)
 
 
-def render_inventory(category, category_name, records, search, values=None, error=None):
+def render_inventory(
+    category, category_name, records, search, values=None, error=None, duplicate_name=False
+):
     """Render a category listing with the add form and any validation feedback."""
     return render_template(
         "inventory.html",
@@ -242,6 +288,7 @@ def render_inventory(category, category_name, records, search, values=None, erro
             "quantity": "0",
         },
         error=error,
+        duplicate_name=duplicate_name,
         package_categories=PACKAGE_CATEGORIES,
         package_options=PACKAGE_OPTIONS,
     )
