@@ -1,6 +1,16 @@
+{% macro sort_heading(label, field, current_sort, current_direction, global_results, search_query, record_category) -%}
+    {% set active = current_sort == field %}
+    {% set next_direction = 'desc' if active and current_direction == 'asc' else 'asc' %}
+    {% if global_results %}
+        {% set sort_url = url_for('index', q=search_query, sort=field, direction=next_direction) %}
+    {% else %}
+        {% set sort_url = url_for('inventory', category=record_category, q=search_query, sort=field, direction=next_direction) %}
+    {% endif %}
+    <th scope="col" aria-sort="{% if active %}{{ 'ascending' if current_direction == 'asc' else 'descending' }}{% else %}none{% endif %}"><a aria-label="Sort by {{ label }} {{ 'descending' if next_direction == 'desc' else 'ascending' }}" href="{{ sort_url }}">{{ label }}{% if active %} <span aria-hidden="true">{% if current_direction == 'asc' %}&uarr;{% else %}&darr;{% endif %}</span>{% endif %}</a></th>
+{%- endmacro %}
 <table>
     <thead>
-        <tr>{% if show_table_column %}<th scope="col">Category</th>{% endif %}<th scope="col">Name</th><th scope="col">Find Datasheet</th><th scope="col">Description</th><th scope="col">Location</th>{% if show_package %}<th scope="col">Package</th>{% endif %}<th scope="col">Notes</th><th scope="col">Quantity</th><th scope="col"></th></tr>
+        <tr>{% if show_table_column %}<th scope="col">Category</th>{% endif %}{{ sort_heading('Name', 'name', sort, direction, show_table_column, search, category|default('')) }}<th scope="col">Find Datasheet</th>{{ sort_heading('Description', 'description', sort, direction, show_table_column, search, category|default('')) }}{{ sort_heading('Location', 'location', sort, direction, show_table_column, search, category|default('')) }}{% if show_package %}{{ sort_heading('Package', 'package', sort, direction, show_table_column, search, category|default('')) }}{% endif %}<th scope="col">Notes</th><th scope="col">Quantity</th><th scope="col"></th></tr>
     </thead>
     <tbody>
         {% for record in records %}

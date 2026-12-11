@@ -33,6 +33,30 @@ class InventoryAppTests(unittest.TestCase):
         values.update(overrides)
         return self.client.post(f"/inventory/{category}/add", data=values)
 
+    def assert_record_order(self, response, names):
+        """Assert that table rows appear in the requested name order."""
+        content = response.get_data(as_text=True)
+        positions = [content.index(f"<td>{name}</td>") for name in names]
+        self.assertEqual(sorted(positions), positions)
+
+    def get_sort_links(self, response):
+        """Collect labeled sort links and their URLs from a rendered page."""
+
+        class SortLinkCollector(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.links = {}
+
+            def handle_starttag(self, tag, attrs):
+                attributes = dict(attrs)
+                label = attributes.get("aria-label", "")
+                if tag == "a" and label.startswith("Sort by "):
+                    self.links[label] = attributes["href"]
+
+        parser = SortLinkCollector()
+        parser.feed(response.get_data(as_text=True))
+        return parser.links
+
     def test_add_form_is_collapsed_and_reopens_with_validation_feedback(self):
         """Keep the add form closed on listings and reveal errors with submitted values."""
         for category in CATEGORIES:
@@ -238,6 +262,136 @@ class InventoryAppTests(unittest.TestCase):
         empty_results = self.client.get("/?q=does-not-exist")
         self.assertIn(b"Global search results (0)", empty_results.data)
         self.assertIn(b"No records matched", empty_results.data)
+
+    def test_category_search_can_sort_each_supported_field_both_directions(self):
+        """Sort category results by each requested field and toggle direction."""
+        self.add_record(
+            "diodes",
+            name="Zebra diode",
+            description="alpha description",
+            location="South shelf",
+            package="Through-Hole",
+            notes="sort marker",
+        )
+        self.add_record(
+            "diodes",
+            name="Alpha diode",
+            description="zulu description",
+            location="North shelf",
+            package="Surface Mount",
+            notes="sort marker",
+        )
+
+        values = {
+            "name": ("Alpha diode", "Zebra diode"),
+            "description": ("Zebra diode", "Alpha diode"),
+            "location": ("Alpha diode", "Zebra diode"),
+            "package": ("Alpha diode", "Zebra diode"),
+        }
+        for field, ascending_names in values.items():
+            for direction, expected_names in (
+                ("asc", ascending_names),
+                ("desc", tuple(reversed(ascending_names))),
+            ):
+                with self.subTest(field=field, direction=direction):
+                    response = self.client.get(
+                        "/inventory/diodes",
+                        query_string={"q": "sort marker", "sort": field, "direction": direction},
+                    )
+                    self.assertEqual(200, response.status_code)
+                    self.assert_record_order(response, expected_names)
+                    self.assertIn(
+                        f'<th scope="col" aria-sort="{"ascending" if direction == "asc" else "descending"}">'.encode(),
+                        response.data,
+                    )
+                    next_direction = "desc" if direction == "asc" else "asc"
+                    sort_links = self.get_sort_links(response)
+                    direction_label = "descending" if next_direction == "desc" else "ascending"
+                    query = parse_qs(
+                        urlsplit(sort_links[f"Sort by {field.title()} {direction_label}"]).query
+                    )
+                    self.assertEqual("sort marker", query["q"][0])
+                    self.assertEqual(field, query["sort"][0])
+                    self.assertEqual(next_direction, query["direction"][0])
+
+    def test_global_search_sorts_each_field_with_missing_packages_as_empty(self):
+        """Sort merged results and treat package-less categories as empty values."""
+        self.add_record(
+            "transistors",
+            name="Global Zebra",
+            description="alpha description",
+            location="South shelf",
+            package="Through-Hole",
+            notes="global sort marker",
+        )
+        self.add_record(
+            "modules",
+            name="Global Alpha",
+            description="zulu description",
+            location="North shelf",
+            notes="global sort marker",
+        )
+        self.add_record(
+            "diodes",
+            name="Global Empty",
+            description="middle description",
+            location="East shelf",
+            package="",
+            notes="global sort marker",
+        )
+
+        values = {
+            "name": ("Global Alpha", "Global Empty", "Global Zebra"),
+            "description": ("Global Zebra", "Global Empty", "Global Alpha"),
+            "location": ("Global Empty", "Global Alpha", "Global Zebra"),
+            "package": ("Global Alpha", "Global Empty", "Global Zebra"),
+        }
+        for field, ascending_names in values.items():
+            for direction, expected_names in (
+                ("asc", ascending_names),
+                ("desc", tuple(reversed(ascending_names))),
+            ):
+                with self.subTest(field=field, direction=direction):
+                    response = self.client.get(
+                        "/",
+                        query_string={"q": "global sort marker", "sort": field, "direction": direction},
+                    )
+                    self.assertEqual(200, response.status_code)
+                    self.assert_record_order(response, expected_names)
+                    self.assertIn(
+                        f'<th scope="col" aria-sort="{"ascending" if direction == "asc" else "descending"}">'.encode(),
+                        response.data,
+                    )
+                    next_direction = "desc" if direction == "asc" else "asc"
+                    sort_links = self.get_sort_links(response)
+                    direction_label = "descending" if next_direction == "desc" else "ascending"
+                    query = parse_qs(
+                        urlsplit(sort_links[f"Sort by {field.title()} {direction_label}"]).query
+                    )
+                    self.assertEqual("global sort marker", query["q"][0])
+                    self.assertEqual(field, query["sort"][0])
+                    self.assertEqual(next_direction, query["direction"][0])
+
+        self.assertNotIn(b"Package", self.client.get("/inventory/modules?q=global").data)
+
+    def test_invalid_sort_parameters_fall_back_to_name_ascending(self):
+        """Ignore unsupported sort columns and directions without building SQL from them."""
+        self.add_record("modules", name="Zebra module")
+        self.add_record("modules", name="Alpha module")
+
+        response = self.client.get(
+            "/inventory/modules",
+            query_string={"sort": "name DESC; DROP TABLE modules", "direction": "sideways"},
+        )
+        self.assertEqual(200, response.status_code)
+        self.assert_record_order(response, ("Alpha module", "Zebra module"))
+        self.assertNotIn(b"Package", response.data)
+
+        package_response = self.client.get(
+            "/inventory/modules", query_string={"sort": "package", "direction": "desc"}
+        )
+        self.assertEqual(200, package_response.status_code)
+        self.assert_record_order(package_response, ("Alpha module", "Zebra module"))
 
     def test_delete_dialogs_show_record_confirmation_for_all_categories(self):
         """Render an accessible, record-specific confirmation dialog per category."""

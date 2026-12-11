@@ -23,6 +23,8 @@ CATEGORIES = {
 }
 PACKAGE_CATEGORIES = {"integrated_circuits", "transistors", "diodes"}
 PACKAGE_OPTIONS = ("Through-Hole", "Surface Mount")
+SORT_FIELDS = {"name", "description", "location", "package"}
+SORT_DIRECTIONS = {"asc", "desc"}
 MAX_QUANTITY = 2**63 - 1
 
 
@@ -104,12 +106,17 @@ def create_app(test_config=None):
     def index():
         """Render category links and optional results from a global search."""
         search = request.args.get("q", "").strip()
-        records = get_global_records(search) if search else []
+        sort, direction = get_sort_options()
+        records = (
+            sort_records(get_global_records(search), sort, direction) if search else []
+        )
         return render_template(
             "index.html",
             categories=CATEGORIES,
             search=search,
             records=records,
+            sort=sort,
+            direction=direction,
             package_categories=PACKAGE_CATEGORIES,
             show_package=any(
                 record["category"] in PACKAGE_CATEGORIES for record in records
@@ -121,8 +128,11 @@ def create_app(test_config=None):
         """Display a category's records, optionally filtered by text search."""
         category_name = get_category_name(category)
         search = request.args.get("q", "").strip()
-        records = get_records(category, search)
-        return render_inventory(category, category_name, records, search)
+        sort, direction = get_sort_options(category)
+        records = sort_records(get_records(category, search), sort, direction)
+        return render_inventory(
+            category, category_name, records, search, sort=sort, direction=direction
+        )
 
     @app.route("/inventory/<category>/name-exists")
     def check_record_name(category):
@@ -230,6 +240,19 @@ def get_category_name(category):
     return CATEGORIES[category]
 
 
+def get_sort_options(category=None):
+    """Return validated sorting options, defaulting unavailable fields to name order."""
+    sort = request.args.get("sort", "name")
+    direction = request.args.get("direction", "asc")
+    if sort not in SORT_FIELDS or (
+        sort == "package" and category is not None and category not in PACKAGE_CATEGORIES
+    ):
+        return "name", "asc"
+    if direction not in SORT_DIRECTIONS:
+        direction = "asc"
+    return sort, direction
+
+
 def get_records(category, search):
     """Fetch category records, filtering across searchable text fields if requested."""
     sql = f"SELECT {get_record_columns(category)} FROM {category}"
@@ -246,22 +269,39 @@ def get_records(category, search):
         return connection.execute(sql, parameters).fetchall()
 
 
+def sort_records(records, field, direction):
+    """Sort records consistently, treating absent or null field values as empty."""
+
+    def value(record, key):
+        try:
+            return record[key]
+        except (IndexError, KeyError):
+            return ""
+
+    def sort_key(record):
+        field_value = value(record, field)
+        name = value(record, "name")
+        category = value(record, "category")
+        record_id = value(record, "id")
+        return (
+            str(field_value or "").casefold(),
+            str(name or "").casefold(),
+            str(category or ""),
+            record_id,
+        )
+
+    return sorted(records, key=sort_key, reverse=direction == "desc")
+
+
 def get_global_records(search):
-    """Fetch matching records from every category in a single sorted result list."""
+    """Fetch matching records from every category and retain each source category."""
     records = []
     for category in CATEGORIES:
         for record in get_records(category, search):
             global_record = dict(record)
             global_record["category"] = category
             records.append(global_record)
-    return sorted(
-        records,
-        key=lambda record: (
-            record["name"].casefold(),
-            record["category"],
-            record["id"],
-        ),
-    )
+    return records
 
 
 def record_name_exists(connection, name):
@@ -300,7 +340,15 @@ def get_record_columns(category):
 
 
 def render_inventory(
-    category, category_name, records, search, values=None, error=None, duplicate_name=False
+    category,
+    category_name,
+    records,
+    search,
+    values=None,
+    error=None,
+    duplicate_name=False,
+    sort="name",
+    direction="asc",
 ):
     """Render a category listing with the add form and any validation feedback."""
     return render_template(
@@ -309,6 +357,8 @@ def render_inventory(
         category_name=category_name,
         records=records,
         search=search,
+        sort=sort,
+        direction=direction,
         values=values or {
             "name": "",
             "description": "",
