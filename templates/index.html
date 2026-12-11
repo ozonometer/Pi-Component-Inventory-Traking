@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+
+{% block title %}Electronics Inventory{% endblock %}
+
+{% block content %}
+    <h1>Electronics Inventory</h1>
+    <p>Choose an inventory category to view and manage its records.</p>
+    <nav class="category-grid" aria-label="Inventory categories">
+        {% for key, label in categories.items() %}
+            <a class="button category-button" href="{{ url_for('inventory', category=key) }}">{{ label }}</a>
+        {% endfor %}
+    </nav>
+{% endblock %}

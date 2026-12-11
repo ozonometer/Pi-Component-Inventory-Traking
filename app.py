@@ -1,0 +1,279 @@
+import os
+import sqlite3
+from contextlib import contextmanager
+
+from flask import Flask, abort, current_app, redirect, render_template, request, url_for
+
+
+CATEGORIES = {
+    "integrated_circuits": "Integrated Circuits",
+    "transistors": "Transistors",
+    "diodes": "Diodes",
+    "tubes": "Tubes",
+}
+PACKAGE_CATEGORIES = {"integrated_circuits", "transistors", "diodes"}
+PACKAGE_OPTIONS = ("Through-Hole", "Surface Mount")
+MAX_QUANTITY = 2**63 - 1
+
+
+@contextmanager
+def get_db():
+    """Yield a row-aware SQLite connection and close it after the transaction."""
+    connection = sqlite3.connect(current_app.config["DATABASE"])
+    connection.row_factory = sqlite3.Row
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
+
+
+def init_db():
+    """Create inventory tables, migrate optional fields, and remove the legacy table."""
+    with get_db() as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("BEGIN IMMEDIATE")
+        for table in CATEGORIES:
+            package_column = (
+                "package TEXT NOT NULL DEFAULT '',"
+                if table in PACKAGE_CATEGORIES
+                else ""
+            )
+            connection.execute(
+                f"""CREATE TABLE IF NOT EXISTS {table} (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    location TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    {package_column}
+                    created TEXT,
+                    updated TEXT,
+                    quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0)
+                )"""
+            )
+            columns = {
+                row[1] for row in connection.execute(f"PRAGMA table_info({table})")
+            }
+            if "description" not in columns:
+                connection.execute(
+                    f"ALTER TABLE {table} ADD COLUMN description TEXT NOT NULL DEFAULT ''"
+                )
+            if table in PACKAGE_CATEGORIES and "package" not in columns:
+                connection.execute(
+                    f"ALTER TABLE {table} ADD COLUMN package TEXT NOT NULL DEFAULT ''"
+                )
+            for timestamp_column in ("created", "updated"):
+                if timestamp_column not in columns:
+                    connection.execute(
+                        f"ALTER TABLE {table} ADD COLUMN {timestamp_column} TEXT"
+                    )
+        connection.execute("DROP TABLE IF EXISTS notes")
+
+
+def create_app(test_config=None):
+    """Configure the Flask application and initialize its database."""
+    app = Flask(__name__)
+    app.config.from_mapping(
+        DATABASE=os.environ.get(
+            "PI_INVENTORY_DATABASE",
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "app.db"),
+        )
+    )
+    if test_config:
+        app.config.update(test_config)
+
+    database_directory = os.path.dirname(app.config["DATABASE"])
+    if database_directory:
+        os.makedirs(database_directory, exist_ok=True)
+
+    with app.app_context():
+        init_db()
+
+    @app.route("/")
+    def index():
+        """Render the homepage with links to each inventory category."""
+        return render_template("index.html", categories=CATEGORIES)
+
+    @app.route("/inventory/<category>")
+    def inventory(category):
+        """Display a category's records, optionally filtered by text search."""
+        category_name = get_category_name(category)
+        search = request.args.get("q", "").strip()
+        records = get_records(category, search)
+        return render_inventory(category, category_name, records, search)
+
+    @app.route("/inventory/<category>/add", methods=["POST"])
+    def add_record(category):
+        """Validate and insert a record, showing form errors when invalid."""
+        category_name = get_category_name(category)
+        values, error = validate_record(request.form, category)
+        if error:
+            return render_inventory(
+                category, category_name, get_records(category, ""), "", values, error
+            ), 400
+        fields = ["name", "description", "location", "notes"]
+        if category in PACKAGE_CATEGORIES:
+            fields.append("package")
+        fields.append("quantity")
+        columns = ", ".join(fields)
+        placeholders = ", ".join("?" for _ in fields)
+        timestamp = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
+        with get_db() as connection:
+            connection.execute(
+                f"INSERT INTO {category} ({columns}, created, updated) "
+                f"VALUES ({placeholders}, {timestamp}, {timestamp})",
+                tuple(values[field] for field in fields),
+            )
+        return redirect(url_for("inventory", category=category))
+
+    @app.route("/inventory/<category>/<int:record_id>/edit", methods=["GET", "POST"])
+    def edit_record(category, record_id):
+        """Display or validate and save edits to an existing inventory record."""
+        category_name = get_category_name(category)
+        record = get_record(category, record_id)
+        if request.method == "GET":
+            return render_template(
+                "record_form.html",
+                category=category,
+                category_name=category_name,
+                record=record,
+                values=dict(record),
+                error=None,
+                package_categories=PACKAGE_CATEGORIES,
+                package_options=PACKAGE_OPTIONS,
+            )
+
+        values, error = validate_record(request.form, category)
+        if error:
+            return render_template(
+                "record_form.html",
+                category=category,
+                category_name=category_name,
+                record=record,
+                values=values,
+                error=error,
+                package_categories=PACKAGE_CATEGORIES,
+                package_options=PACKAGE_OPTIONS,
+            ), 400
+        fields = ["name", "description", "location", "notes"]
+        if category in PACKAGE_CATEGORIES:
+            fields.append("package")
+        fields.append("quantity")
+        assignments = ", ".join(f"{field} = ?" for field in fields)
+        assignments += ", updated = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
+        with get_db() as connection:
+            connection.execute(
+                f"UPDATE {category} SET {assignments} WHERE id = ?",
+                tuple(values[field] for field in fields) + (record_id,),
+            )
+        return redirect(url_for("inventory", category=category))
+
+    @app.route("/inventory/<category>/<int:record_id>/delete", methods=["POST"])
+    def delete_record(category, record_id):
+        """Delete an existing record from its validated inventory category."""
+        get_category_name(category)
+        get_record(category, record_id)
+        with get_db() as connection:
+            connection.execute(f"DELETE FROM {category} WHERE id = ?", (record_id,))
+        return redirect(url_for("inventory", category=category))
+
+    return app
+
+
+def get_category_name(category):
+    """Return a category's display name or abort for an unsupported category."""
+    if category not in CATEGORIES:
+        abort(404)
+    return CATEGORIES[category]
+
+
+def get_records(category, search):
+    """Fetch category records, filtering across searchable text fields if requested."""
+    sql = f"SELECT {get_record_columns(category)} FROM {category}"
+    parameters = ()
+    if search:
+        search_fields = ["name", "description", "location", "notes"]
+        if category in PACKAGE_CATEGORIES:
+            search_fields.append("package")
+        sql += " WHERE " + " OR ".join(f"{field} LIKE ?" for field in search_fields)
+        pattern = f"%{search}%"
+        parameters = (pattern,) * len(search_fields)
+    sql += " ORDER BY name COLLATE NOCASE, id"
+    with get_db() as connection:
+        return connection.execute(sql, parameters).fetchall()
+
+
+def get_record(category, record_id):
+    """Fetch one category record or abort when the record does not exist."""
+    with get_db() as connection:
+        record = connection.execute(
+            f"SELECT {get_record_columns(category)} FROM {category} WHERE id = ?",
+            (record_id,),
+        ).fetchone()
+    if record is None:
+        abort(404)
+    return record
+
+
+def get_record_columns(category):
+    """Return the selected record fields, including package only where supported."""
+    columns = ["id", "name", "description", "location", "notes"]
+    if category in PACKAGE_CATEGORIES:
+        columns.append("package")
+    columns.append("quantity")
+    return ", ".join(columns)
+
+
+def render_inventory(category, category_name, records, search, values=None, error=None):
+    """Render a category listing with the add form and any validation feedback."""
+    return render_template(
+        "inventory.html",
+        category=category,
+        category_name=category_name,
+        records=records,
+        search=search,
+        values=values or {
+            "name": "",
+            "description": "",
+            "location": "",
+            "notes": "",
+            "package": "",
+            "quantity": "0",
+        },
+        error=error,
+        package_categories=PACKAGE_CATEGORIES,
+        package_options=PACKAGE_OPTIONS,
+    )
+
+
+def validate_record(form, category):
+    """Normalize submitted fields and validate the required name and quantity."""
+    values = {
+        "name": form.get("name", "").strip(),
+        "description": form.get("description", "").strip(),
+        "location": form.get("location", "").strip(),
+        "notes": form.get("notes", "").strip(),
+        "quantity": form.get("quantity", "").strip(),
+    }
+    if category in PACKAGE_CATEGORIES:
+        values["package"] = form.get("package", "").strip()
+        if values["package"] not in ("",) + PACKAGE_OPTIONS:
+            return values, "Package must be Through-Hole or Surface Mount."
+    if not values["name"]:
+        return values, "Name is required."
+    try:
+        quantity = int(values["quantity"])
+    except ValueError:
+        return values, f"Quantity must be a whole number from 0 to {MAX_QUANTITY}."
+    if quantity < 0 or quantity > MAX_QUANTITY:
+        return values, f"Quantity must be a whole number from 0 to {MAX_QUANTITY}."
+    values["quantity"] = quantity
+    return values, None
+
+
+app = create_app()
+
+
+if __name__ == "__main__":
+    app.run()

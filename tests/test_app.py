@@ -1,0 +1,392 @@
+import os
+import sqlite3
+import tempfile
+import unittest
+
+from app import CATEGORIES, MAX_QUANTITY, PACKAGE_CATEGORIES, PACKAGE_OPTIONS, create_app, get_db
+
+
+class InventoryAppTests(unittest.TestCase):
+    def setUp(self):
+        """Create an isolated database, application, and test client."""
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.database_path = os.path.join(self.temporary_directory.name, "inventory.db")
+        self.app = create_app({"TESTING": True, "DATABASE": self.database_path})
+        self.client = self.app.test_client()
+
+    def tearDown(self):
+        """Remove the temporary database directory after each test."""
+        self.temporary_directory.cleanup()
+
+    def add_record(self, category, **overrides):
+        """Post a record using valid defaults with any requested overrides."""
+        values = {
+            "name": "Test component",
+            "description": "",
+            "location": "Box A",
+            "notes": "For testing",
+            "package": "Through-Hole",
+            "quantity": "4",
+        }
+        values.update(overrides)
+        return self.client.post(f"/inventory/{category}/add", data=values)
+
+    def test_schema_drops_legacy_notes_and_preserves_inventory_on_restart(self):
+        """Check schema creation, legacy-table removal, and persisted records."""
+        with sqlite3.connect(self.database_path) as connection:
+            connection.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, content TEXT)")
+        self.app = create_app({"TESTING": True, "DATABASE": self.database_path})
+        with sqlite3.connect(self.database_path) as connection:
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            for category in CATEGORIES:
+                columns = {
+                    row[1] for row in connection.execute(f"PRAGMA table_info({category})")
+                }
+                self.assertEqual(
+                    {
+                        "id",
+                        "name",
+                        "description",
+                        "location",
+                        "notes",
+                        "quantity",
+                        "created",
+                        "updated",
+                    }
+                    | ({"package"} if category in PACKAGE_CATEGORIES else set()),
+                    columns,
+                )
+        self.assertEqual(set(CATEGORIES), tables.intersection(CATEGORIES))
+        self.assertNotIn("notes", tables)
+
+        self.add_record("diodes", name="1N4148")
+        self.app = create_app({"TESTING": True, "DATABASE": self.database_path})
+        response = self.client.get("/inventory/diodes")
+        self.assertIn(b"1N4148", response.data)
+
+    def test_existing_tables_receive_optional_columns_without_losing_records(self):
+        """Verify optional-column migrations preserve records and are repeatable."""
+        legacy_database = os.path.join(self.temporary_directory.name, "legacy.db")
+        with sqlite3.connect(legacy_database) as connection:
+            for category in CATEGORIES:
+                description_column = (
+                    ", description TEXT NOT NULL DEFAULT ''"
+                    if category == "transistors"
+                    else ""
+                )
+                package_column = (
+                    ", package TEXT NOT NULL DEFAULT ''"
+                    if category == "transistors"
+                    else ""
+                )
+                created_column = ", created TEXT" if category == "transistors" else ""
+                connection.execute(
+                    f"""CREATE TABLE {category} (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name TEXT NOT NULL,
+                        location TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0)
+                        {description_column}
+                        {package_column}
+                        {created_column}
+                    )"""
+                )
+                if category == "transistors":
+                    connection.execute(
+                        f"INSERT INTO {category} (name, description, location, notes, quantity, package, created) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            category,
+                            "Already migrated",
+                            "Shelf B",
+                            "In stock",
+                            6,
+                            "Surface Mount",
+                            "2024-01-02T03:04:05.000Z",
+                        ),
+                    )
+                else:
+                    connection.execute(
+                        f"INSERT INTO {category} (name, location, notes, quantity) "
+                        "VALUES (?, ?, ?, ?)",
+                        (category, "Shelf B", "In stock", 6),
+                    )
+
+        create_app({"TESTING": True, "DATABASE": legacy_database})
+        with sqlite3.connect(legacy_database) as connection:
+            for category in CATEGORIES:
+                with self.subTest(category=category):
+                    fields = "name, description, location, notes, quantity"
+                    if category in PACKAGE_CATEGORIES:
+                        fields += ", package"
+                    fields += ", created, updated"
+                    record = connection.execute(f"SELECT {fields} FROM {category}").fetchone()
+                    expected = (
+                        category,
+                        "Already migrated" if category == "transistors" else "",
+                        "Shelf B",
+                        "In stock",
+                        6,
+                    )
+                    if category in PACKAGE_CATEGORIES:
+                        expected += ("Surface Mount" if category == "transistors" else "",)
+                    expected += (
+                        "2024-01-02T03:04:05.000Z" if category == "transistors" else None,
+                        None,
+                    )
+                    self.assertEqual(
+                        expected,
+                        record,
+                    )
+
+        create_app({"TESTING": True, "DATABASE": legacy_database})
+        with sqlite3.connect(legacy_database) as connection:
+            self.assertEqual(
+                ("integrated_circuits", "", None, None),
+                connection.execute(
+                    "SELECT name, description, created, updated FROM integrated_circuits"
+                ).fetchone(),
+            )
+
+    def test_created_and_updated_timestamps_are_stored_but_not_displayed(self):
+        """Verify timestamp creation, edit behavior, validation, and UI privacy."""
+        old_timestamp = "2000-01-01T00:00:00.000Z"
+        for category in CATEGORIES:
+            with self.subTest(category=category):
+                self.assertEqual(302, self.add_record(category, name=f"{category} timestamp").status_code)
+                with self.app.app_context():
+                    with get_db() as connection:
+                        record = connection.execute(
+                            f"SELECT id, created, updated FROM {category} WHERE name = ?",
+                            (f"{category} timestamp",),
+                        ).fetchone()
+                        record_id = record["id"]
+                        created = record["created"]
+                        self.assertIsNotNone(created)
+                        self.assertTrue(created.endswith("Z"))
+                        self.assertEqual(created, record["updated"])
+                        connection.execute(
+                            f"UPDATE {category} SET updated = ? WHERE id = ?",
+                            (old_timestamp, record_id),
+                        )
+
+                edit_url = f"/inventory/{category}/{record_id}/edit"
+                invalid_response = self.client.post(
+                    edit_url,
+                    data={"name": "", "quantity": "4"},
+                )
+                self.assertEqual(400, invalid_response.status_code)
+                with self.app.app_context():
+                    with get_db() as connection:
+                        self.assertEqual(
+                            old_timestamp,
+                            connection.execute(
+                                f"SELECT updated FROM {category} WHERE id = ?", (record_id,)
+                            ).fetchone()[0],
+                        )
+
+                edit_values = {
+                    "name": f"{category} timestamp",
+                    "description": "",
+                    "location": "Box A",
+                    "notes": "For testing",
+                    "quantity": "4",
+                }
+                if category in PACKAGE_CATEGORIES:
+                    edit_values["package"] = "Through-Hole"
+                self.assertEqual(302, self.client.post(edit_url, data=edit_values).status_code)
+                with self.app.app_context():
+                    with get_db() as connection:
+                        updated_record = connection.execute(
+                            f"SELECT created, updated FROM {category} WHERE id = ?", (record_id,)
+                        ).fetchone()
+                self.assertEqual(created, updated_record["created"])
+                self.assertNotEqual(old_timestamp, updated_record["updated"])
+                self.assertTrue(updated_record["updated"].endswith("Z"))
+
+                listing = self.client.get(f"/inventory/{category}")
+                edit_page = self.client.get(edit_url)
+                self.assertNotIn(b"created", listing.data.lower())
+                self.assertNotIn(b"updated", listing.data.lower())
+                self.assertNotIn(b"created", edit_page.data.lower())
+                self.assertNotIn(b"updated", edit_page.data.lower())
+
+    def test_category_crud_and_data_separation(self):
+        """Exercise category isolation and the create, edit, and delete workflows."""
+        for category in CATEGORIES:
+            with self.subTest(category=category):
+                self.assertEqual(302, self.add_record(category, name=category).status_code)
+                response = self.client.get(f"/inventory/{category}")
+                self.assertIn(category.encode(), response.data)
+
+        circuits = self.client.get("/inventory/integrated_circuits")
+        self.assertIn(b"integrated_circuits", circuits.data)
+        self.assertNotIn(b"transistors", circuits.data)
+
+        with self.app.app_context():
+            with get_db() as connection:
+                record_id = connection.execute(
+                    "SELECT id FROM diodes WHERE name = ?", ("diodes",)
+                ).fetchone()[0]
+            edit_url = f"/inventory/diodes/{record_id}/edit"
+            edit_page = self.client.get(edit_url)
+            self.assertEqual(200, edit_page.status_code)
+            self.assertIn(b'name="description"', edit_page.data)
+            self.assertEqual(
+                302,
+                self.client.post(
+                    edit_url,
+                    data={
+                        "name": "Updated diode",
+                        "description": "Updated description",
+                        "location": "Drawer 2",
+                        "notes": "",
+                        "quantity": "9",
+                    },
+                ).status_code,
+            )
+            diode_list = self.client.get("/inventory/diodes")
+            self.assertIn(b"Updated diode", diode_list.data)
+            self.assertIn(b"Updated description", diode_list.data)
+        self.assertEqual(
+            302,
+            self.client.post(f"/inventory/diodes/{record_id}/delete").status_code,
+        )
+        self.assertNotIn(b"Updated diode", self.client.get("/inventory/diodes").data)
+
+    def test_search_checks_text_fields_but_not_id_or_quantity(self):
+        """Verify search matches text columns but excludes IDs and quantities."""
+        self.add_record(
+            "transistors",
+            name="2N2222",
+            description="Outer packaging",
+            location="Shelf marker-place",
+            notes="Known-good part",
+            quantity="42",
+        )
+        self.assertIn(b"2N2222", self.client.get("/inventory/transistors?q=2N2222").data)
+        self.assertIn(
+            b"2N2222", self.client.get("/inventory/transistors?q=packaging").data
+        )
+        self.assertIn(b"2N2222", self.client.get("/inventory/transistors?q=marker-place").data)
+        self.assertIn(b"2N2222", self.client.get("/inventory/transistors?q=good part").data)
+        self.assertNotIn(b"2N2222", self.client.get("/inventory/transistors?q=42").data)
+        self.assertNotIn(b"2N2222", self.client.get("/inventory/transistors?q=1").data)
+
+    def test_package_choices_crud_search_and_tubes_exclusion(self):
+        """Verify package selection persists, searches, and remains absent for tubes."""
+        self.add_record("integrated_circuits", name="IC package test", package="Surface Mount")
+        response = self.client.get("/inventory/integrated_circuits?q=Surface%20Mount")
+        self.assertIn(b"IC package test", response.data)
+        self.assertIn(b"Surface Mount", response.data)
+        for package in PACKAGE_OPTIONS:
+            with self.subTest(package=package):
+                self.assertIn(f'<option value="{package}"'.encode(), response.data)
+
+        invalid_name = self.client.post(
+            "/inventory/transistors/add",
+            data={"name": "", "package": "Surface Mount", "quantity": "1"},
+        )
+        self.assertEqual(400, invalid_name.status_code)
+        self.assertIn(b'value="Surface Mount" selected', invalid_name.data)
+
+        with self.app.app_context():
+            with get_db() as connection:
+                record_id = connection.execute(
+                    "SELECT id FROM integrated_circuits WHERE name = ?", ("IC package test",)
+                ).fetchone()[0]
+            edit_url = f"/inventory/integrated_circuits/{record_id}/edit"
+            edit_page = self.client.get(edit_url)
+            self.assertIn(b'value="Surface Mount" selected', edit_page.data)
+            self.assertEqual(
+                302,
+                self.client.post(
+                    edit_url,
+                    data={
+                        "name": "IC package test",
+                        "description": "",
+                        "location": "Box A",
+                        "notes": "For testing",
+                        "package": "Through-Hole",
+                        "quantity": "4",
+                    },
+                ).status_code,
+            )
+            with get_db() as connection:
+                self.assertEqual(
+                    "Through-Hole",
+                    connection.execute(
+                        "SELECT package FROM integrated_circuits WHERE id = ?", (record_id,)
+                    ).fetchone()[0],
+                )
+
+        invalid = self.add_record("diodes", name="Invalid package", package="BGA")
+        self.assertEqual(400, invalid.status_code)
+        self.assertIn(b"Package must be Through-Hole or Surface Mount", invalid.data)
+
+        tube_page = self.client.get("/inventory/tubes")
+        self.assertNotIn(b'name="package"', tube_page.data)
+        self.assertNotIn(b"<th scope=\"col\">Package</th>", tube_page.data)
+        self.assertEqual(
+            302,
+            self.add_record("tubes", name="Vacuum tube", package="Surface Mount").status_code,
+        )
+
+    def test_validation_missing_resources_and_category_allowlist(self):
+        """Check invalid form values and nonexistent resources return errors."""
+        response = self.client.post(
+            "/inventory/tubes/add",
+            data={
+                "name": "",
+                "description": "Keep this description",
+                "location": "Shelf",
+                "notes": "",
+                "quantity": "1",
+            },
+        )
+        self.assertEqual(400, response.status_code)
+        self.assertIn(b"Name is required", response.data)
+        self.assertIn(b"Keep this description", response.data)
+
+        for quantity in ("-1", "1.5", "not a number", "", str(MAX_QUANTITY + 1)):
+            with self.subTest(quantity=quantity):
+                response = self.client.post(
+                    "/inventory/tubes/add",
+                    data={"name": "Valid name", "quantity": quantity},
+                )
+                self.assertEqual(400, response.status_code)
+
+        self.assertEqual(404, self.client.get("/inventory/not-a-category").status_code)
+        self.assertEqual(404, self.client.get("/inventory/tubes/999/edit").status_code)
+        self.assertEqual(404, self.client.post("/inventory/tubes/999/delete").status_code)
+
+    def test_templates_escape_user_supplied_text(self):
+        """Ensure user-provided HTML is escaped before it is rendered."""
+        self.add_record(
+            "integrated_circuits",
+            name="<script>alert(1)</script>",
+            description="<img src=x>",
+        )
+        response = self.client.get("/inventory/integrated_circuits")
+        self.assertIn(b"&lt;script&gt;alert(1)&lt;/script&gt;", response.data)
+        self.assertIn(b"&lt;img src=x&gt;", response.data)
+        self.assertNotIn(b"<script>alert(1)</script>", response.data)
+        self.assertNotIn(b"<img src=x>", response.data)
+
+    def test_homepage_links_to_all_categories(self):
+        """Verify the homepage links to every configured inventory category."""
+        response = self.client.get("/")
+        self.assertEqual(200, response.status_code)
+        for label in CATEGORIES.values():
+            with self.subTest(category=label):
+                self.assertIn(label.encode(), response.data)
+
+
+if __name__ == "__main__":
+    unittest.main()

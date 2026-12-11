@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Electronics Inventory{% endblock %}</title>
+    <style>
+        :root { color-scheme: light; font-family: system-ui, sans-serif; color: #17212b; background: #f3f6f8; }
+        body { margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+        a { color: #075985; }
+        .button, button { display: inline-block; border: 0; border-radius: 0.35rem; padding: 0.65rem 0.9rem; background: #075985; color: white; font: inherit; text-decoration: none; cursor: pointer; }
+        button.secondary, .button.secondary { background: #52616b; }
+        button.danger { background: #a52828; }
+        .category-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 1rem; margin-top: 1.5rem; }
+        .category-button { min-height: 3rem; display: flex; align-items: center; justify-content: center; text-align: center; font-weight: 650; }
+        .panel { background: white; border: 1px solid #d6dee4; border-radius: 0.5rem; padding: 1rem; margin: 1rem 0; }
+        .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.9rem; }
+        label { display: block; font-weight: 600; }
+        input, textarea, select { box-sizing: border-box; display: block; width: 100%; margin-top: 0.35rem; padding: 0.6rem; border: 1px solid #8997a1; border-radius: 0.3rem; font: inherit; }
+        textarea { min-height: 5rem; resize: vertical; }
+        .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 1rem; }
+        .actions form { margin: 0; }
+        .error { padding: 0.75rem; border-left: 4px solid #a52828; background: #fff0f0; }
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; background: white; }
+        th, td { padding: 0.7rem; border-bottom: 1px solid #d6dee4; text-align: left; vertical-align: top; }
+        th { background: #e8eef2; }
+        td.notes { white-space: pre-wrap; min-width: 150px; }
+        @media (max-width: 560px) {
+            body { padding: 1rem 0.75rem 2rem; }
+            th, td { padding: 0.5rem; }
+        }
+    </style>
+</head>
+<body>
+    <main>
+        {% block content %}{% endblock %}
+    </main>
+</body>
+</html>
