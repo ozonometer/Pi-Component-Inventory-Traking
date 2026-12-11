@@ -10,7 +10,7 @@ After pushing changes to Pi restart server
 sudo systemctl restart pi-webapp.service
 ```
 
-Monitor logs no Pi
+Monitor logs on Pi
 
 ```sh
 sudo journalctl -u pi-webapp.service -f
