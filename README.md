@@ -1,6 +1,6 @@
 # Raspberry Pi Electronics Inventory
 
-A small Flask and SQLite inventory app for Integrated Circuits, Transistors, Diodes, Tubes, and Modules. It uses only Python's built-in SQLite support and is suitable for a Raspberry Pi 3.
+A small Flask and SQLite inventory app for Integrated Circuits, Miscellaneous, Transistors, Diodes, Tubes, and Modules. It uses only Python's built-in SQLite support and is suitable for a Raspberry Pi 3.
 
 ## Quick Notes
 
@@ -64,7 +64,7 @@ Open the Raspberry Pi's address on port 5000 in a browser. For use beyond a trus
    PY
    ```
 
-   **The first startup of this version deletes the legacy `notes` table.** Keep the backup if you need those notes. Do not upload or overwrite the Pi's database when copying application files.
+   **The first startup of this version creates the Miscellaneous table and deletes the legacy `notes` table.** Keep the backup if you need those notes. Do not upload or overwrite the Pi's database when copying application files.
 
 3. From PowerShell in the Windows project directory, upload the application files. Replace `pi@raspberrypi.local` and `/home/pi/pi-webapp/` with your Pi's login, address, and service application directory:
 
@@ -93,7 +93,7 @@ The SQLite database defaults to `app.db` beside `app.py`. Set `PI_INVENTORY_DATA
 PI_INVENTORY_DATABASE=/path/to/inventory.db python app.py
 ```
 
-On startup, the app creates the five inventory tables if needed and removes the legacy `notes` table. Existing inventory records are preserved, and startup adds missing columns to older inventory tables without deleting their data. Each category contains `id`, `name`, `description`, `location`, `notes`, `quantity`, `created`, and `updated`; integrated circuits, transistors, and diodes also have a `package` column with `Through-Hole` and `Surface Mount` selections. Tubes and Modules have the same columns and do not have a package field. Existing records receive an empty package value until you edit them. New records get `created` and `updated` UTC timestamps; editing a record changes only `updated`. The timestamp columns are stored for recordkeeping but are not shown in the UI or included in search. Existing records retain unknown timestamp values (`NULL`) after migration; their `updated` value is populated on the next successful edit. Description, location, and notes are optional for every category; package is optional where supported. Name and quantity are required, and quantity must be a nonnegative whole number. Category search checks name, description, location, notes, and package where supported, but not ID or quantity. The homepage search checks the same fields across all five tables and identifies the source table in each result. Search result column headings sort by Name, Description, Location, or Package when available; select a heading again to switch between ascending and descending order. Global results sort package-less records as empty Package values.
+On startup, the app creates the six inventory tables if needed and removes the legacy `notes` table. Existing inventory records are preserved, and startup adds missing columns to older inventory tables without deleting their data. Each category contains `id`, `name`, `description`, `location`, `notes`, `quantity`, `created`, and `updated`; integrated circuits, miscellaneous, transistors, and diodes also have a `package` column with `Through-Hole` and `Surface Mount` selections. Tubes and Modules have the same columns and do not have a package field. The Miscellaneous table uses the same columns as Integrated Circuits. Existing records receive an empty package value until you edit them. New records get `created` and `updated` UTC timestamps; editing a record changes only `updated`. The timestamp columns are stored for recordkeeping but are not shown in the UI or included in search. Existing records retain unknown timestamp values (`NULL`) after migration; their `updated` value is populated on the next successful edit. Description, location, and notes are optional for every category; package is optional where supported. Name and quantity are required, and quantity must be a nonnegative whole number. Category search checks name, description, location, notes, and package where supported, but not ID or quantity. The homepage search checks the same fields across all six tables and identifies the source table in each result. Search result column headings sort by Name, Description, Location, or Package when available; select a heading again to switch between ascending and descending order. Global results sort package-less records as empty Package values.
 
 The page header's width button shows **Compact** for the 1200px maximum and **Full Screen** for unlimited width; click it to switch between them. The selection is saved in browser storage and carries across pages and reloads; if browser storage is disabled, the button still works for the current page.
 

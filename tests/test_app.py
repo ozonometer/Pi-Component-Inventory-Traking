@@ -348,6 +348,93 @@ class InventoryAppTests(unittest.TestCase):
         self.assertIn(b"Regulator", response.data)
         self.assertNotIn(b"Package", response.data)
 
+    def test_miscellaneous_table_matches_integrated_circuits_and_supports_package_workflows(
+        self,
+    ):
+        """Use the Integrated Circuits schema and package behavior for Miscellaneous."""
+        with self.app.app_context():
+            with get_db() as connection:
+                miscellaneous_columns = list(
+                    connection.execute("PRAGMA table_info(miscellaneous)")
+                )
+                integrated_circuits_columns = list(
+                    connection.execute("PRAGMA table_info(integrated_circuits)")
+                )
+        self.assertEqual(integrated_circuits_columns, miscellaneous_columns)
+
+        form = self.client.get("/inventory/miscellaneous")
+        self.assertEqual(200, form.status_code)
+        self.assertIn(b"Miscellaneous", form.data)
+        self.assertIn(b'name="package"', form.data)
+        self.assertIn(b'<option value="Through-Hole" selected>', form.data)
+
+        self.assertEqual(
+            302,
+            self.add_record(
+                "miscellaneous",
+                name="Miscellaneous component",
+                description="Unique miscellaneous search marker",
+                package="Surface Mount",
+            ).status_code,
+        )
+        category_search = self.client.get("/inventory/miscellaneous?q=Surface%20Mount")
+        self.assertIn(b"Miscellaneous component", category_search.data)
+        self.assertIn(b"Surface Mount", category_search.data)
+
+        global_search = self.client.get(
+            "/", query_string={"q": "Miscellaneous component"}
+        )
+        self.assertIn(b"Miscellaneous", global_search.data)
+        self.assertIn(b"Miscellaneous component", global_search.data)
+
+        duplicate = self.add_record(
+            "integrated_circuits", name="Miscellaneous component"
+        )
+        self.assertEqual(409, duplicate.status_code)
+
+    def test_startup_creates_miscellaneous_for_existing_database_without_losing_records(
+        self,
+    ):
+        """Migrate an existing inventory database by adding the new category table."""
+        existing_database_path = os.path.join(
+            self.temporary_directory.name, "existing_inventory.db"
+        )
+        with sqlite3.connect(existing_database_path) as connection:
+            connection.execute(
+                """CREATE TABLE integrated_circuits (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    location TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    package TEXT NOT NULL DEFAULT '',
+                    created TEXT,
+                    updated TEXT,
+                    quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0)
+                )"""
+            )
+            connection.execute(
+                "INSERT INTO integrated_circuits (name, quantity) VALUES (?, ?)",
+                ("Preserved IC", 5),
+            )
+
+        existing_app = create_app(
+            {"TESTING": True, "DATABASE": existing_database_path}
+        )
+        with existing_app.app_context():
+            with get_db() as connection:
+                preserved_record = connection.execute(
+                    "SELECT name, quantity FROM integrated_circuits"
+                ).fetchone()
+                miscellaneous_columns = list(
+                    connection.execute("PRAGMA table_info(miscellaneous)")
+                )
+                integrated_circuits_columns = list(
+                    connection.execute("PRAGMA table_info(integrated_circuits)")
+                )
+        self.assertEqual(("Preserved IC", 5), tuple(preserved_record))
+        self.assertEqual(integrated_circuits_columns, miscellaneous_columns)
+
     def test_homepage_global_search_shows_matching_table_and_category_actions(self):
         """Search all categories with existing searchable fields and qualified actions."""
         self.add_record(

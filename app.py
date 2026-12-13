@@ -16,12 +16,18 @@ from flask import (
 
 CATEGORIES = {
     "integrated_circuits": "Integrated Circuits",
+    "miscellaneous": "Miscellaneous",
     "transistors": "Transistors",
     "diodes": "Diodes",
     "tubes": "Tubes",
     "modules": "Modules",
 }
-PACKAGE_CATEGORIES = {"integrated_circuits", "transistors", "diodes"}
+PACKAGE_CATEGORIES = {
+    "integrated_circuits",
+    "miscellaneous",
+    "transistors",
+    "diodes",
+}
 PACKAGE_OPTIONS = ("Through-Hole", "Surface Mount")
 SORT_FIELDS = {"name", "description", "location", "package"}
 SORT_DIRECTIONS = {"asc", "desc"}
