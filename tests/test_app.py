@@ -105,6 +105,77 @@ class InventoryAppTests(unittest.TestCase):
         self.assertIn(b"New tubes record", second_add.data)
         self.assertIn(b"Second tubes record", second_add.data)
 
+    def test_add_uppercase_option_defaults_and_persists_names(self):
+        """Default the checkbox on and honor it when storing new names."""
+        class CheckboxCollector(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.checkbox = None
+
+            def handle_starttag(self, tag, attrs):
+                attributes = dict(attrs)
+                if tag == "input" and attributes.get("name") == "upper_case":
+                    self.checkbox = attributes
+
+        def checkbox(response):
+            parser = CheckboxCollector()
+            parser.feed(response.get_data(as_text=True))
+            self.assertIsNotNone(parser.checkbox)
+            return parser.checkbox
+
+        for category in CATEGORIES:
+            with self.subTest(category=category):
+                self.assertIn("checked", checkbox(self.client.get(f"/inventory/{category}")))
+                response = self.add_record(
+                    category, name=f"  {category} aß-1  ", upper_case="on",
+                    description="keep Mixed case",
+                )
+                self.assertEqual(302, response.status_code)
+                self.assertEqual(
+                    302, self.add_record(category, name=f"{category} mixed Case").status_code
+                )
+                with self.app.app_context():
+                    with get_db() as connection:
+                        rows = connection.execute(
+                            f"SELECT name, description FROM {category} ORDER BY id"
+                        ).fetchall()
+                self.assertEqual((f"{category} aß-1".upper(), "keep Mixed case"), tuple(rows[0]))
+                self.assertEqual(f"{category} mixed Case", rows[1]["name"])
+                self.assertIn("checked", checkbox(self.client.get(f"/inventory/{category}?add=1")))
+
+        with self.app.app_context():
+            with get_db() as connection:
+                record_id = connection.execute(
+                    "SELECT id FROM diodes WHERE name = ?", ("DIODES ASS-1",)
+                ).fetchone()[0]
+        edited = self.client.post(
+            f"/inventory/diodes/{record_id}/edit",
+            data={"name": "Edited Mixed", "quantity": "1", "upper_case": "on"},
+        )
+        self.assertEqual(302, edited.status_code)
+        self.assertIn(b"Edited Mixed", self.client.get("/inventory/diodes").data)
+
+        for enabled in (False, True):
+            with self.subTest(validation_enabled=enabled):
+                data = {"name": "mixed failure", "quantity": "invalid"}
+                if enabled:
+                    data["upper_case"] = "on"
+                response = self.client.post("/inventory/tubes/add", data=data)
+                self.assertEqual(400, response.status_code)
+                self.assertEqual(enabled, "checked" in checkbox(response))
+                expected = "MIXED FAILURE" if enabled else "mixed failure"
+                self.assertIn(f'value="{expected}"'.encode(), response.data)
+
+        duplicate = self.add_record("tubes", name="TUBES MIXED CASE", upper_case="on")
+        self.assertEqual(409, duplicate.status_code)
+        self.assertIn("checked", checkbox(duplicate))
+        self.assertIn(b'value="TUBES MIXED CASE"', duplicate.data)
+
+        duplicate = self.add_record("tubes", name="tubes mixed case")
+        self.assertEqual(409, duplicate.status_code)
+        self.assertNotIn("checked", checkbox(duplicate))
+        self.assertIn(b'value="tubes mixed case"', duplicate.data)
+
     def test_name_check_finds_case_and_whitespace_matches_across_categories(self):
         """Check trimmed, case-insensitive names across all inventory tables."""
         self.add_record("integrated_circuits", name="2N2222")

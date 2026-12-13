@@ -5,10 +5,35 @@
     }
 
     const nameInput = form.querySelector('input[name="name"]');
+    const uppercaseCheckbox = form.querySelector('input[name="upper_case"]');
     const dialog = document.getElementById("duplicate-name-dialog");
-    if (!nameInput || !dialog) {
+    if (!nameInput || !uppercaseCheckbox || !dialog) {
         return;
     }
+
+    const uppercaseName = () => {
+        if (!uppercaseCheckbox.checked) {
+            return;
+        }
+        const value = nameInput.value;
+        const upper = value.toUpperCase();
+        if (value === upper) {
+            return;
+        }
+        const start = value.slice(0, nameInput.selectionStart).toUpperCase().length;
+        const end = value.slice(0, nameInput.selectionEnd).toUpperCase().length;
+        const direction = nameInput.selectionDirection;
+        nameInput.value = upper;
+        nameInput.setSelectionRange(start, end, direction);
+    };
+
+    nameInput.addEventListener("input", (event) => {
+        if (!event.isComposing) {
+            uppercaseName();
+        }
+    });
+    nameInput.addEventListener("compositionend", uppercaseName);
+    uppercaseCheckbox.addEventListener("change", uppercaseName);
 
     const openDialog = () => {
         if (!dialog.open) {

@@ -154,6 +154,9 @@ def create_app(test_config=None):
         """Validate and insert a record, showing form errors when invalid."""
         category_name = get_category_name(category)
         values, error = validate_record(request.form, category)
+        values["upper_case"] = "upper_case" in request.form
+        if values["upper_case"]:
+            values["name"] = values["name"].upper()
         if error:
             return render_inventory(
                 category, category_name, get_records(category, ""), "", values, error
@@ -373,6 +376,7 @@ def render_inventory(
             "notes": "",
             "package": "",
             "quantity": "0",
+            "upper_case": True,
         },
         error=error,
         duplicate_name=duplicate_name,

@@ -6,20 +6,35 @@ const vm = require("vm");
 const script = fs.readFileSync(path.join(__dirname, "..", "static", "add_record.js"), "utf8");
 
 function initializeAddRecord({ fetch, openOnLoad = false } = {}) {
-    let blurHandler;
+    const nameHandlers = {};
+    const checkboxHandlers = {};
     let modalOpenCount = 0;
     const nameInput = {
         value: "2N2222 & AC/DC",
         dataset: { nameCheckUrl: "/inventory/transistors/name-exists" },
+        selectionStart: 0,
+        selectionEnd: 0,
+        selectionDirection: "none",
         addEventListener(event, handler) {
-            assert.strictEqual(event, "blur");
-            blurHandler = handler;
+            nameHandlers[event] = handler;
+        },
+        setSelectionRange(start, end, direction) {
+            this.selectionStart = start;
+            this.selectionEnd = end;
+            this.selectionDirection = direction;
+        },
+    };
+    const uppercaseCheckbox = {
+        checked: true,
+        addEventListener(event, handler) {
+            checkboxHandlers[event] = handler;
         },
     };
     const form = {
         querySelector(selector) {
-            assert.strictEqual(selector, 'input[name="name"]');
-            return nameInput;
+            if (selector === 'input[name="name"]') return nameInput;
+            if (selector === 'input[name="upper_case"]') return uppercaseCheckbox;
+            assert.fail(`Unexpected selector: ${selector}`);
         },
     };
     const dialog = {
@@ -49,17 +64,46 @@ function initializeAddRecord({ fetch, openOnLoad = false } = {}) {
 
     return {
         blur() {
-            return blurHandler();
+            return nameHandlers.blur();
         },
+        input(event = {}) { return nameHandlers.input(event); },
+        compositionEnd() { return nameHandlers.compositionend(); },
+        changeUppercase() { return checkboxHandlers.change(); },
         dialog,
         get modalOpenCount() {
             return modalOpenCount;
         },
         nameInput,
+        uppercaseCheckbox,
     };
 }
 
 async function runTests() {
+    const typing = initializeAddRecord();
+    typing.nameInput.value = "aßcd";
+    typing.nameInput.selectionStart = 2;
+    typing.nameInput.selectionEnd = 3;
+    typing.nameInput.selectionDirection = "backward";
+    typing.input();
+    assert.strictEqual(typing.nameInput.value, "ASSCD");
+    assert.strictEqual(typing.nameInput.selectionStart, 3);
+    assert.strictEqual(typing.nameInput.selectionEnd, 4);
+    assert.strictEqual(typing.nameInput.selectionDirection, "backward");
+
+    typing.uppercaseCheckbox.checked = false;
+    typing.nameInput.value = "mixed Case!";
+    typing.input();
+    assert.strictEqual(typing.nameInput.value, "mixed Case!");
+    typing.uppercaseCheckbox.checked = true;
+    typing.changeUppercase();
+    assert.strictEqual(typing.nameInput.value, "MIXED CASE!");
+
+    typing.nameInput.value = "abc";
+    typing.input({ isComposing: true });
+    assert.strictEqual(typing.nameInput.value, "abc");
+    typing.compositionEnd();
+    assert.strictEqual(typing.nameInput.value, "ABC");
+
     let requestedUrl;
     const duplicate = initializeAddRecord({
         fetch: async (url) => {
@@ -67,6 +111,8 @@ async function runTests() {
             return { ok: true, json: async () => ({ exists: true }) };
         },
     });
+    duplicate.nameInput.value = "2n2222 & ac/dc";
+    duplicate.input();
     await duplicate.blur();
     assert.strictEqual(
         requestedUrl,
