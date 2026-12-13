@@ -35,8 +35,8 @@
             <label for="edit-notes">Notes
                 <textarea id="edit-notes" name="notes">{{ values.notes }}</textarea>
             </label>
-            <div class="actions">
-                <button type="submit">Save changes</button>
+            <div class="actions edit-record-actions">
+                <button type="submit">Save Changes</button>
                 <a class="button secondary" href="{{ url_for('inventory', category=category) }}">Cancel</a>
             </div>
         </form>
