@@ -374,7 +374,7 @@ def render_inventory(
             "description": "",
             "location": "",
             "notes": "",
-            "package": "",
+            "package": "Through-Hole",
             "quantity": "0",
             "upper_case": True,
         },

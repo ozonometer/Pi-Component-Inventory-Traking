@@ -105,6 +105,36 @@ class InventoryAppTests(unittest.TestCase):
         self.assertIn(b"New tubes record", second_add.data)
         self.assertIn(b"Second tubes record", second_add.data)
 
+    def test_add_quantity_shortcuts_and_manual_quantities_for_all_categories(self):
+        """Render six non-submitting shortcuts and continue accepting manual quantities."""
+        for category in CATEGORIES:
+            with self.subTest(category=category):
+                form = self.client.get(f"/inventory/{category}")
+                self.assertEqual(200, form.status_code)
+                self.assertIn(
+                    b'<input id="add-quantity" type="number" name="quantity" min="0" step="1" value="0" required>',
+                    form.data,
+                )
+                for quantity in range(1, 7):
+                    self.assertIn(
+                        (
+                            f'<button type="button" class="quantity-shortcut" '
+                            f'data-quantity-value="{quantity}" aria-label="Set quantity to {quantity}">'
+                            f'{quantity}</button>'
+                        ).encode(),
+                        form.data,
+                    )
+
+                name = f"Manual quantity {category}"
+                added = self.add_record(category, name=name, quantity="17")
+                self.assertEqual(302, added.status_code)
+                with self.app.app_context():
+                    with get_db() as connection:
+                        quantity = connection.execute(
+                            f"SELECT quantity FROM {category} WHERE name = ?", (name,)
+                        ).fetchone()[0]
+                self.assertEqual(17, quantity)
+
     def test_add_uppercase_option_defaults_and_persists_names(self):
         """Default the checkbox on and honor it when storing new names."""
         class CheckboxCollector(HTMLParser):
@@ -870,6 +900,64 @@ class InventoryAppTests(unittest.TestCase):
             302,
             self.add_record("tubes", name="Vacuum tube", package="Surface Mount").status_code,
         )
+
+    def test_add_package_defaults_to_through_hole_and_preserves_submitted_choices(self):
+        """Default new forms to Through-Hole while retaining submitted error values."""
+        for category in PACKAGE_CATEGORIES:
+            with self.subTest(category=category):
+                initial = self.client.get(f"/inventory/{category}")
+                self.assertEqual(200, initial.status_code)
+                self.assertIn(
+                    b'<option value="Through-Hole" selected>Through-Hole</option>',
+                    initial.data,
+                )
+                self.assertNotIn(b'<option value="Surface Mount" selected>', initial.data)
+
+                name = f"{category} selected package"
+                created = self.add_record(
+                    category, name=name, package="Surface Mount", upper_case="on"
+                )
+                self.assertEqual(302, created.status_code)
+                with self.app.app_context():
+                    with get_db() as connection:
+                        self.assertEqual(
+                            "Surface Mount",
+                            connection.execute(
+                                f"SELECT package FROM {category} WHERE name = ?",
+                                (name.upper(),),
+                            ).fetchone()[0],
+                        )
+
+                reset = self.client.get(created.location)
+                self.assertIn(
+                    b'<option value="Through-Hole" selected>Through-Hole</option>',
+                    reset.data,
+                )
+                self.assertNotIn(b'<option value="Surface Mount" selected>', reset.data)
+
+                invalid = self.client.post(
+                    f"/inventory/{category}/add",
+                    data={
+                        "name": f"{category} invalid quantity",
+                        "package": "Surface Mount",
+                        "quantity": "invalid",
+                        "upper_case": "on",
+                    },
+                )
+                self.assertEqual(400, invalid.status_code)
+                self.assertIn(b'<option value="Surface Mount" selected>', invalid.data)
+
+                duplicate = self.client.post(
+                    f"/inventory/{category}/add",
+                    data={
+                        "name": name,
+                        "package": "Surface Mount",
+                        "quantity": "1",
+                        "upper_case": "on",
+                    },
+                )
+                self.assertEqual(409, duplicate.status_code)
+                self.assertIn(b'<option value="Surface Mount" selected>', duplicate.data)
 
     def test_validation_missing_resources_and_category_allowlist(self):
         """Check invalid form values and nonexistent resources return errors."""

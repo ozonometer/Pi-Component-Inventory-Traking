@@ -8,6 +8,19 @@ const script = fs.readFileSync(path.join(__dirname, "..", "static", "add_record.
 function initializeAddRecord({ fetch, openOnLoad = false } = {}) {
     const nameHandlers = {};
     const checkboxHandlers = {};
+    const quantityButtons = Array.from({ length: 6 }, (_, index) => {
+        const handlers = {};
+        return {
+            dataset: { quantityValue: String(index + 1) },
+            addEventListener(event, handler) {
+                handlers[event] = handler;
+            },
+            click() {
+                handlers.click();
+            },
+        };
+    });
+    const quantityInput = { value: "0" };
     let modalOpenCount = 0;
     const nameInput = {
         value: "2N2222 & AC/DC",
@@ -34,7 +47,12 @@ function initializeAddRecord({ fetch, openOnLoad = false } = {}) {
         querySelector(selector) {
             if (selector === 'input[name="name"]') return nameInput;
             if (selector === 'input[name="upper_case"]') return uppercaseCheckbox;
+            if (selector === 'input[name="quantity"]') return quantityInput;
             assert.fail(`Unexpected selector: ${selector}`);
+        },
+        querySelectorAll(selector) {
+            assert.strictEqual(selector, "[data-quantity-value]");
+            return quantityButtons;
         },
     };
     const dialog = {
@@ -75,10 +93,21 @@ function initializeAddRecord({ fetch, openOnLoad = false } = {}) {
         },
         nameInput,
         uppercaseCheckbox,
+        quantityInput,
+        quantityButtons,
     };
 }
 
 async function runTests() {
+    const shortcuts = initializeAddRecord();
+    assert.strictEqual(shortcuts.quantityButtons.length, 6);
+    shortcuts.quantityButtons.forEach((button, index) => {
+        button.click();
+        assert.strictEqual(shortcuts.quantityInput.value, String(index + 1));
+    });
+    shortcuts.quantityInput.value = "17";
+    assert.strictEqual(shortcuts.quantityInput.value, "17");
+
     const typing = initializeAddRecord();
     typing.nameInput.value = "aßcd";
     typing.nameInput.selectionStart = 2;

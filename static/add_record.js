@@ -4,6 +4,15 @@
         return;
     }
 
+    const quantityInput = form.querySelector('input[name="quantity"]');
+    if (quantityInput) {
+        form.querySelectorAll("[data-quantity-value]").forEach((button) => {
+            button.addEventListener("click", () => {
+                quantityInput.value = button.dataset.quantityValue;
+            });
+        });
+    }
+
     const nameInput = form.querySelector('input[name="name"]');
     const uppercaseCheckbox = form.querySelector('input[name="upper_case"]');
     const dialog = document.getElementById("duplicate-name-dialog");
