@@ -80,6 +80,31 @@ class InventoryAppTests(unittest.TestCase):
         self.assertIn(b"Retained description", response.data)
         self.assertIn(b"Retained notes", response.data)
 
+    def test_add_form_stays_open_after_successful_adds_for_all_categories(self):
+        """Keep the add form open after adding a record and reset its fields."""
+        for category in CATEGORIES:
+            with self.subTest(category=category):
+                name = f"New {category} record"
+                response = self.client.post(
+                    f"/inventory/{category}/add",
+                    data={"name": name, "quantity": "1"},
+                    follow_redirects=True,
+                )
+
+                self.assertEqual(200, response.status_code)
+                self.assertIn(b"<details open>", response.data)
+                self.assertIn(name.encode(), response.data)
+                self.assertIn(b'<input id="add-name" name="name" value=""', response.data)
+
+        second_add = self.client.post(
+            "/inventory/tubes/add",
+            data={"name": "Second tubes record", "quantity": "1"},
+            follow_redirects=True,
+        )
+        self.assertIn(b"<details open>", second_add.data)
+        self.assertIn(b"New tubes record", second_add.data)
+        self.assertIn(b"Second tubes record", second_add.data)
+
     def test_name_check_finds_case_and_whitespace_matches_across_categories(self):
         """Check trimmed, case-insensitive names across all inventory tables."""
         self.add_record("integrated_circuits", name="2N2222")

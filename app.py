@@ -131,7 +131,13 @@ def create_app(test_config=None):
         sort, direction = get_sort_options(category)
         records = sort_records(get_records(category, search), sort, direction)
         return render_inventory(
-            category, category_name, records, search, sort=sort, direction=direction
+            category,
+            category_name,
+            records,
+            search,
+            sort=sort,
+            direction=direction,
+            add_open=request.args.get("add") == "1",
         )
 
     @app.route("/inventory/<category>/name-exists")
@@ -177,7 +183,7 @@ def create_app(test_config=None):
                 values,
                 duplicate_name=True,
             ), 409
-        return redirect(url_for("inventory", category=category))
+        return redirect(url_for("inventory", category=category, add="1"))
 
     @app.route("/inventory/<category>/<int:record_id>/edit", methods=["GET", "POST"])
     def edit_record(category, record_id):
@@ -349,6 +355,7 @@ def render_inventory(
     duplicate_name=False,
     sort="name",
     direction="asc",
+    add_open=False,
 ):
     """Render a category listing with the add form and any validation feedback."""
     return render_template(
@@ -369,6 +376,7 @@ def render_inventory(
         },
         error=error,
         duplicate_name=duplicate_name,
+        add_open=add_open,
         package_categories=PACKAGE_CATEGORIES,
         package_options=PACKAGE_OPTIONS,
     )
