@@ -106,7 +106,7 @@ class InventoryAppTests(unittest.TestCase):
         self.assertIn(b"Second tubes record", second_add.data)
 
     def test_record_created_message_only_follows_successful_adds(self):
-        """Mark successful redirects for the popup, but not validation or duplicate errors."""
+        """Show the success popup after every valid add, including duplicate names."""
         for category in CATEGORIES:
             with self.subTest(category=category):
                 name = f"Popup record {category}"
@@ -132,8 +132,10 @@ class InventoryAppTests(unittest.TestCase):
                 self.assertNotIn(b"record-created-popup", invalid.data)
 
                 duplicate = self.add_record(category, name=name)
-                self.assertEqual(409, duplicate.status_code)
-                self.assertNotIn(b"record-created-popup", duplicate.data)
+                self.assertEqual(302, duplicate.status_code)
+                self.assertEqual(["1"], parse_qs(urlsplit(duplicate.location).query).get("created"))
+                duplicate_page = self.client.get(duplicate.location)
+                self.assertIn(b"Record Created", duplicate_page.data)
 
     def test_add_quantity_shortcuts_and_manual_quantities_for_all_categories(self):
         """Render eight non-submitting shortcuts and continue accepting manual quantities."""
@@ -227,14 +229,29 @@ class InventoryAppTests(unittest.TestCase):
                 self.assertIn(f'value="{expected}"'.encode(), response.data)
 
         duplicate = self.add_record("tubes", name="TUBES MIXED CASE", upper_case="on")
-        self.assertEqual(409, duplicate.status_code)
-        self.assertIn("checked", checkbox(duplicate))
-        self.assertIn(b'value="TUBES MIXED CASE"', duplicate.data)
+        self.assertEqual(302, duplicate.status_code)
+        with self.app.app_context():
+            with get_db() as connection:
+                self.assertEqual(
+                    2,
+                    connection.execute(
+                        "SELECT COUNT(*) FROM tubes WHERE lower(name) = lower(?)",
+                        ("TUBES MIXED CASE",),
+                    ).fetchone()[0],
+                )
 
         duplicate = self.add_record("tubes", name="tubes mixed case")
-        self.assertEqual(409, duplicate.status_code)
-        self.assertNotIn("checked", checkbox(duplicate))
-        self.assertIn(b'value="tubes mixed case"', duplicate.data)
+        self.assertEqual(302, duplicate.status_code)
+        with self.app.app_context():
+            with get_db() as connection:
+                stored_names = connection.execute(
+                    "SELECT name FROM tubes WHERE lower(name) = lower(?) ORDER BY id",
+                    ("TUBES MIXED CASE",),
+                ).fetchall()
+        self.assertEqual(
+            ["tubes mixed Case", "TUBES MIXED CASE", "tubes mixed case"],
+            [row["name"] for row in stored_names],
+        )
 
     def test_name_check_finds_case_and_whitespace_matches_across_categories(self):
         """Check trimmed, case-insensitive names across all inventory tables."""
@@ -254,8 +271,8 @@ class InventoryAppTests(unittest.TestCase):
             404, self.client.get("/inventory/unknown/name-exists").status_code
         )
 
-    def test_duplicate_add_shows_ok_dialog_and_preserves_values_for_all_categories(self):
-        """Reject matching names globally while keeping submitted form values visible."""
+    def test_duplicate_add_is_allowed_across_categories_and_warning_remains_available(self):
+        """Allow matching names globally while retaining the browser warning dialog."""
         self.add_record("integrated_circuits", name="2N2222")
 
         for category in CATEGORIES:
@@ -268,30 +285,37 @@ class InventoryAppTests(unittest.TestCase):
                     notes="Retained duplicate notes",
                 )
 
-                self.assertEqual(409, response.status_code)
-                self.assertIn(b'<dialog id="duplicate-name-dialog"', response.data)
-                self.assertIn(b'data-open-on-load="true"', response.data)
+                self.assertEqual(302, response.status_code)
+                listing = self.client.get(f"/inventory/{category}")
+                self.assertIn(b'<dialog id="duplicate-name-dialog"', listing.data)
+                self.assertIn(b'data-open-on-load="false"', listing.data)
                 self.assertIn(
-                    b"Record with the same name already exists", response.data
+                    b"Record with the same name already exists", listing.data
                 )
-                self.assertIn(b"<noscript>", response.data)
-                self.assertIn(b">OK</button>", response.data)
-                self.assertIn(b'value="2n2222"', response.data)
-                self.assertIn(b"Retained duplicate description", response.data)
-                self.assertIn(b"Retained duplicate location", response.data)
-                self.assertIn(b"Retained duplicate notes", response.data)
+                self.assertIn(b">OK</button>", listing.data)
 
         with self.app.app_context():
             with get_db() as connection:
-                self.assertEqual(
-                    1,
-                    sum(
-                        connection.execute(
-                            f"SELECT COUNT(*) FROM {table}"
-                        ).fetchone()[0]
-                        for table in CATEGORIES
-                    ),
-                )
+                for category in CATEGORIES:
+                    count = connection.execute(
+                        f"SELECT COUNT(*) FROM {category} WHERE lower(trim(name)) = lower(?)",
+                        ("2n2222",),
+                    ).fetchone()[0]
+                    self.assertEqual(2 if category == "integrated_circuits" else 1, count)
+                    record = connection.execute(
+                        f"SELECT description, location, notes FROM {category} "
+                        "WHERE lower(trim(name)) = lower(?) ORDER BY id DESC LIMIT 1",
+                        ("2n2222",),
+                    ).fetchone()
+                    if category != "integrated_circuits":
+                        self.assertEqual(
+                            (
+                                "Retained duplicate description",
+                                "Retained duplicate location",
+                                "Retained duplicate notes",
+                            ),
+                            tuple(record),
+                        )
 
         self.assertEqual(302, self.add_record("tubes", name="Unique record").status_code)
 
@@ -390,7 +414,7 @@ class InventoryAppTests(unittest.TestCase):
         duplicate = self.add_record(
             "integrated_circuits", name="Miscellaneous component"
         )
-        self.assertEqual(409, duplicate.status_code)
+        self.assertEqual(302, duplicate.status_code)
 
     def test_startup_creates_miscellaneous_for_existing_database_without_losing_records(
         self,
@@ -1073,8 +1097,16 @@ class InventoryAppTests(unittest.TestCase):
                         "upper_case": "on",
                     },
                 )
-                self.assertEqual(409, duplicate.status_code)
-                self.assertIn(b'<option value="Surface Mount" selected>', duplicate.data)
+                self.assertEqual(302, duplicate.status_code)
+                with self.app.app_context():
+                    with get_db() as connection:
+                        self.assertEqual(
+                            2,
+                            connection.execute(
+                                f"SELECT COUNT(*) FROM {category} WHERE name = ?",
+                                (name.upper(),),
+                            ).fetchone()[0],
+                        )
 
     def test_validation_missing_resources_and_category_allowlist(self):
         """Check invalid form values and nonexistent resources return errors."""

@@ -8,6 +8,9 @@ const script = fs.readFileSync(path.join(__dirname, "..", "static", "add_record.
 function initializeAddRecord({ fetch, openOnLoad = false, createdOnLoad = false, href } = {}) {
     const nameHandlers = {};
     const checkboxHandlers = {};
+    const formHandlers = {};
+    let nativeSubmissionCount = 0;
+    let lastSubmissionPromise = Promise.resolve();
     const quantityButtons = Array.from({ length: 8 }, (_, index) => {
         const handlers = {};
         return {
@@ -54,13 +57,42 @@ function initializeAddRecord({ fetch, openOnLoad = false, createdOnLoad = false,
             assert.strictEqual(selector, "[data-quantity-value]");
             return quantityButtons;
         },
+        addEventListener(event, handler) {
+            formHandlers[event] = handler;
+        },
+        requestSubmit(submitter) {
+            dispatchSubmit(submitter);
+        },
+        submit() {
+            nativeSubmissionCount += 1;
+        },
+    };
+    const dispatchSubmit = (submitter) => {
+        let prevented = false;
+        lastSubmissionPromise = Promise.resolve(formHandlers.submit({
+            submitter,
+            preventDefault() { prevented = true; },
+        })).then(() => {
+            if (!prevented) {
+                nativeSubmissionCount += 1;
+            }
+            return prevented;
+        });
+        return lastSubmissionPromise;
     };
     const dialog = {
         dataset: { openOnLoad: String(openOnLoad) },
         open: false,
+        addEventListener(event, handler) {
+            if (event === "close") this.closeHandler = handler;
+        },
         showModal() {
             this.open = true;
             modalOpenCount += 1;
+        },
+        close() {
+            this.open = false;
+            if (this.closeHandler) this.closeHandler();
         },
     };
     const createdPopup = {
@@ -109,6 +141,10 @@ function initializeAddRecord({ fetch, openOnLoad = false, createdOnLoad = false,
         get timeoutDelay() { return timeoutDelay; },
         get replacedUrl() { return replacedUrl; },
         hideCreatedPopup() { timeoutCallback(); },
+        submit(submitter = { name: "add" }) { return dispatchSubmit(submitter); },
+        closeDialog() { dialog.close(); },
+        get lastSubmissionPromise() { return lastSubmissionPromise; },
+        get nativeSubmissionCount() { return nativeSubmissionCount; },
         get modalOpenCount() {
             return modalOpenCount;
         },
@@ -185,6 +221,35 @@ async function runTests() {
     );
     assert.strictEqual(duplicate.dialog.open, true);
     assert.strictEqual(duplicate.modalOpenCount, 1);
+    duplicate.closeDialog();
+    await duplicate.blur();
+    assert.strictEqual(duplicate.modalOpenCount, 1);
+    await duplicate.submit();
+    assert.strictEqual(duplicate.nativeSubmissionCount, 1);
+
+    let directRequestCount = 0;
+    const directDuplicate = initializeAddRecord({
+        fetch: async () => {
+            directRequestCount += 1;
+            return { ok: true, json: async () => ({ exists: true }) };
+        },
+    });
+    const blockedSubmit = await directDuplicate.submit();
+    assert.strictEqual(blockedSubmit, true);
+    assert.strictEqual(directDuplicate.dialog.open, true);
+    assert.strictEqual(directDuplicate.nativeSubmissionCount, 0);
+    directDuplicate.closeDialog();
+    await directDuplicate.lastSubmissionPromise;
+    assert.strictEqual(directRequestCount, 1);
+    assert.strictEqual(directDuplicate.nativeSubmissionCount, 1);
+
+    const available = initializeAddRecord({
+        fetch: async () => ({ ok: true, json: async () => ({ exists: false }) }),
+    });
+    assert.strictEqual(await available.submit(), true);
+    await available.lastSubmissionPromise;
+    assert.strictEqual(available.dialog.open, false);
+    assert.strictEqual(available.nativeSubmissionCount, 1);
 
     let resolveResponse;
     const stale = initializeAddRecord({
@@ -198,6 +263,20 @@ async function runTests() {
     await staleRequest;
     assert.strictEqual(stale.dialog.open, false);
 
+    let resolveSubmitResponse;
+    const changedDuringSubmit = initializeAddRecord({
+        fetch: () => new Promise((resolve) => {
+            resolveSubmitResponse = resolve;
+        }),
+    });
+    const staleSubmit = changedDuringSubmit.submit();
+    changedDuringSubmit.nameInput.value = "A different name";
+    changedDuringSubmit.input();
+    resolveSubmitResponse({ ok: true, json: async () => ({ exists: true }) });
+    assert.strictEqual(await staleSubmit, true);
+    assert.strictEqual(changedDuringSubmit.dialog.open, false);
+    assert.strictEqual(changedDuringSubmit.nativeSubmissionCount, 0);
+
     const failed = initializeAddRecord({
         fetch: async () => {
             throw new Error("Network unavailable");
@@ -205,6 +284,9 @@ async function runTests() {
     });
     await failed.blur();
     assert.strictEqual(failed.dialog.open, false);
+    await failed.submit();
+    await failed.lastSubmissionPromise;
+    assert.strictEqual(failed.nativeSubmissionCount, 1);
 
     const serverDuplicate = initializeAddRecord({ openOnLoad: true });
     assert.strictEqual(serverDuplicate.dialog.open, true);

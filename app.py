@@ -158,7 +158,7 @@ def create_app(test_config=None):
 
     @app.route("/inventory/<category>/add", methods=["POST"])
     def add_record(category):
-        """Validate and insert a record, showing form errors when invalid."""
+        """Validate and insert a record, allowing duplicate names with a warning in the UI."""
         category_name = get_category_name(category)
         values, error = validate_record(request.form, category)
         values["upper_case"] = "upper_case" in request.form
@@ -176,23 +176,11 @@ def create_app(test_config=None):
         placeholders = ", ".join("?" for _ in fields)
         timestamp = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
         with get_db() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            duplicate_name = record_name_exists(connection, values["name"])
-            if not duplicate_name:
-                connection.execute(
-                    f"INSERT INTO {category} ({columns}, created, updated) "
-                    f"VALUES ({placeholders}, {timestamp}, {timestamp})",
-                    tuple(values[field] for field in fields),
-                )
-        if duplicate_name:
-            return render_inventory(
-                category,
-                category_name,
-                get_records(category, ""),
-                "",
-                values,
-                duplicate_name=True,
-            ), 409
+            connection.execute(
+                f"INSERT INTO {category} ({columns}, created, updated) "
+                f"VALUES ({placeholders}, {timestamp}, {timestamp})",
+                tuple(values[field] for field in fields),
+            )
         return redirect(url_for("inventory", category=category, add="1", created="1"))
 
     @app.route("/inventory/<category>/<int:record_id>/edit", methods=["GET", "POST"])

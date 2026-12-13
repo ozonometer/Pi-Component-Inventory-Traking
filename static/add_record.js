@@ -32,6 +32,21 @@
         return;
     }
 
+    let requestNumber = 0;
+    let checkRequest = null;
+    let warnedName = "";
+    let authorizedName = "";
+    let checkingSubmit = false;
+    let pendingSubmission = null;
+
+    const invalidateNameCheck = () => {
+        requestNumber += 1;
+        checkRequest = null;
+        warnedName = "";
+        authorizedName = "";
+        pendingSubmission = null;
+    };
+
     const uppercaseName = () => {
         if (!uppercaseCheckbox.checked) {
             return;
@@ -46,9 +61,11 @@
         const direction = nameInput.selectionDirection;
         nameInput.value = upper;
         nameInput.setSelectionRange(start, end, direction);
+        invalidateNameCheck();
     };
 
     nameInput.addEventListener("input", (event) => {
+        invalidateNameCheck();
         if (!event.isComposing) {
             uppercaseName();
         }
@@ -62,35 +79,105 @@
         }
     };
 
+    const checkDuplicateName = (name) => {
+        if (checkRequest && checkRequest.name === name) {
+            return checkRequest.promise;
+        }
+
+        const currentRequest = ++requestNumber;
+        const promise = (async () => {
+            try {
+                const response = await window.fetch(
+                    `${nameInput.dataset.nameCheckUrl}?name=${encodeURIComponent(name)}`,
+                    { headers: { Accept: "application/json" } }
+                );
+                if (!response.ok) {
+                    return null;
+                }
+                const result = await response.json();
+                if (currentRequest !== requestNumber || name !== nameInput.value.trim()) {
+                    return null;
+                }
+                return result.exists === true;
+            } catch {
+                return null;
+            }
+        })();
+        checkRequest = { name, promise };
+        return promise;
+    };
+
+    const requestSubmission = (name, submitter) => {
+        authorizedName = name;
+        if (typeof form.requestSubmit === "function") {
+            if (submitter) {
+                form.requestSubmit(submitter);
+            } else {
+                form.requestSubmit();
+            }
+        } else {
+            form.submit();
+        }
+    };
+
+    dialog.addEventListener("close", () => {
+        const submission = pendingSubmission;
+        pendingSubmission = null;
+        if (!submission || submission.name !== nameInput.value.trim()) {
+            return;
+        }
+        requestSubmission(submission.name, submission.submitter);
+    });
+
     if (dialog.dataset.openOnLoad === "true") {
         openDialog();
     }
 
-    let requestNumber = 0;
     nameInput.addEventListener("blur", async () => {
         const name = nameInput.value.trim();
-        const currentRequest = ++requestNumber;
-        if (!name) {
+        if (!name || warnedName === name) {
             return;
         }
 
+        if (await checkDuplicateName(name)) {
+            warnedName = name;
+            openDialog();
+        }
+    });
+
+    form.addEventListener("submit", async (event) => {
+        const name = nameInput.value.trim();
+        if (authorizedName === name) {
+            authorizedName = "";
+            return;
+        }
+        if (!name || warnedName === name) {
+            if (dialog.open && warnedName === name) {
+                event.preventDefault();
+                pendingSubmission = { name, submitter: event.submitter || null };
+            }
+            return;
+        }
+
+        event.preventDefault();
+        if (checkingSubmit) {
+            return;
+        }
+        checkingSubmit = true;
         try {
-            const response = await window.fetch(
-                `${nameInput.dataset.nameCheckUrl}?name=${encodeURIComponent(name)}`,
-                { headers: { Accept: "application/json" } }
-            );
-            if (!response.ok) {
+            const duplicate = await checkDuplicateName(name);
+            if (name !== nameInput.value.trim()) {
                 return;
             }
-            const result = await response.json();
-            if (currentRequest !== requestNumber || name !== nameInput.value.trim()) {
-                return;
-            }
-            if (result.exists) {
+            if (duplicate) {
+                warnedName = name;
+                pendingSubmission = { name, submitter: event.submitter || null };
                 openDialog();
+                return;
             }
-        } catch {
-            // The server checks names again when the form is submitted.
+            requestSubmission(name, event.submitter || null);
+        } finally {
+            checkingSubmit = false;
         }
     });
 })();
