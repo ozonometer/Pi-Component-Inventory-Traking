@@ -3,6 +3,7 @@
 {% block title %}{{ category_name }} | Electronics Inventory{% endblock %}
 
 {% block content %}
+    {% if record_created %}<p id="record-created-popup" class="success-toast" role="status" aria-live="polite" data-show-on-load="true" hidden>Record Created</p>{% endif %}
     <p><a href="{{ url_for('index') }}">&larr; All categories</a></p>
     <h1>{{ category_name }}</h1>
 

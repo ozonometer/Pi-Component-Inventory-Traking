@@ -5,10 +5,10 @@ const vm = require("vm");
 
 const script = fs.readFileSync(path.join(__dirname, "..", "static", "add_record.js"), "utf8");
 
-function initializeAddRecord({ fetch, openOnLoad = false } = {}) {
+function initializeAddRecord({ fetch, openOnLoad = false, createdOnLoad = false, href } = {}) {
     const nameHandlers = {};
     const checkboxHandlers = {};
-    const quantityButtons = Array.from({ length: 6 }, (_, index) => {
+    const quantityButtons = Array.from({ length: 8 }, (_, index) => {
         const handlers = {};
         return {
             dataset: { quantityValue: String(index + 1) },
@@ -63,20 +63,37 @@ function initializeAddRecord({ fetch, openOnLoad = false } = {}) {
             modalOpenCount += 1;
         },
     };
+    const createdPopup = {
+        dataset: { showOnLoad: String(createdOnLoad) },
+        hidden: true,
+    };
     const document = {
         querySelector(selector) {
             assert.strictEqual(selector, "[data-add-record-form]");
             return form;
         },
         getElementById(id) {
-            assert.strictEqual(id, "duplicate-name-dialog");
-            return dialog;
+            if (id === "duplicate-name-dialog") return dialog;
+            if (id === "record-created-popup") return createdPopup;
+            assert.fail(`Unexpected element ID: ${id}`);
         },
     };
 
+    let timeoutDelay;
+    let timeoutCallback;
+    let replacedUrl;
     vm.runInNewContext(script, {
         document,
-        window: { fetch },
+        window: {
+            fetch,
+            location: { href: href || "http://localhost/inventory/diodes" },
+            history: { replaceState: (_state, _title, url) => { replacedUrl = url; } },
+            setTimeout: (callback, delay) => {
+                timeoutCallback = callback;
+                timeoutDelay = delay;
+            },
+        },
+        URL,
         encodeURIComponent,
     });
 
@@ -88,6 +105,10 @@ function initializeAddRecord({ fetch, openOnLoad = false } = {}) {
         compositionEnd() { return nameHandlers.compositionend(); },
         changeUppercase() { return checkboxHandlers.change(); },
         dialog,
+        createdPopup,
+        get timeoutDelay() { return timeoutDelay; },
+        get replacedUrl() { return replacedUrl; },
+        hideCreatedPopup() { timeoutCallback(); },
         get modalOpenCount() {
             return modalOpenCount;
         },
@@ -100,13 +121,28 @@ function initializeAddRecord({ fetch, openOnLoad = false } = {}) {
 
 async function runTests() {
     const shortcuts = initializeAddRecord();
-    assert.strictEqual(shortcuts.quantityButtons.length, 6);
+    assert.strictEqual(shortcuts.quantityButtons.length, 8);
     shortcuts.quantityButtons.forEach((button, index) => {
         button.click();
         assert.strictEqual(shortcuts.quantityInput.value, String(index + 1));
     });
     shortcuts.quantityInput.value = "17";
     assert.strictEqual(shortcuts.quantityInput.value, "17");
+
+    const created = initializeAddRecord({
+        createdOnLoad: true,
+        href: "http://localhost/inventory/diodes?add=1&created=1&q=rectifier#records",
+    });
+    assert.strictEqual(created.createdPopup.hidden, false);
+    assert.strictEqual(created.timeoutDelay, 2000);
+    assert.strictEqual(created.replacedUrl, "/inventory/diodes?add=1&q=rectifier#records");
+    created.hideCreatedPopup();
+    assert.strictEqual(created.createdPopup.hidden, true);
+
+    const noCreatedPopup = initializeAddRecord();
+    assert.strictEqual(noCreatedPopup.createdPopup.hidden, true);
+    assert.strictEqual(noCreatedPopup.timeoutDelay, undefined);
+    assert.strictEqual(noCreatedPopup.replacedUrl, undefined);
 
     const typing = initializeAddRecord();
     typing.nameInput.value = "aßcd";

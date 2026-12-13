@@ -4,6 +4,18 @@
         return;
     }
 
+    const createdPopup = document.getElementById("record-created-popup");
+    if (createdPopup && createdPopup.dataset.showOnLoad === "true") {
+        createdPopup.hidden = false;
+        window.setTimeout(() => {
+            createdPopup.hidden = true;
+        }, 2000);
+
+        const url = new URL(window.location.href);
+        url.searchParams.delete("created");
+        window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+
     const quantityInput = form.querySelector('input[name="quantity"]');
     if (quantityInput) {
         form.querySelectorAll("[data-quantity-value]").forEach((button) => {

@@ -105,8 +105,38 @@ class InventoryAppTests(unittest.TestCase):
         self.assertIn(b"New tubes record", second_add.data)
         self.assertIn(b"Second tubes record", second_add.data)
 
+    def test_record_created_message_only_follows_successful_adds(self):
+        """Mark successful redirects for the popup, but not validation or duplicate errors."""
+        for category in CATEGORIES:
+            with self.subTest(category=category):
+                name = f"Popup record {category}"
+                created = self.add_record(category, name=name)
+                self.assertEqual(302, created.status_code)
+                query = parse_qs(urlsplit(created.location).query)
+                self.assertEqual(["1"], query.get("add"))
+                self.assertEqual(["1"], query.get("created"))
+
+                success_page = self.client.get(created.location)
+                self.assertIn(b"Record Created", success_page.data)
+                self.assertIn(b'data-show-on-load="true"', success_page.data)
+                self.assertIn(
+                    b"position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);",
+                    success_page.data,
+                )
+
+                invalid = self.client.post(
+                    f"/inventory/{category}/add",
+                    data={"name": f"Invalid {name}", "quantity": "invalid"},
+                )
+                self.assertEqual(400, invalid.status_code)
+                self.assertNotIn(b"record-created-popup", invalid.data)
+
+                duplicate = self.add_record(category, name=name)
+                self.assertEqual(409, duplicate.status_code)
+                self.assertNotIn(b"record-created-popup", duplicate.data)
+
     def test_add_quantity_shortcuts_and_manual_quantities_for_all_categories(self):
-        """Render six non-submitting shortcuts and continue accepting manual quantities."""
+        """Render eight non-submitting shortcuts and continue accepting manual quantities."""
         for category in CATEGORIES:
             with self.subTest(category=category):
                 form = self.client.get(f"/inventory/{category}")
@@ -115,7 +145,7 @@ class InventoryAppTests(unittest.TestCase):
                     b'<input id="add-quantity" type="number" name="quantity" min="0" step="1" value="0" required>',
                     form.data,
                 )
-                for quantity in range(1, 7):
+                for quantity in range(1, 9):
                     self.assertIn(
                         (
                             f'<button type="button" class="quantity-shortcut" '
