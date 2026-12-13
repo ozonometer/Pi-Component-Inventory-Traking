@@ -38,6 +38,8 @@
     let authorizedName = "";
     let checkingSubmit = false;
     let pendingSubmission = null;
+    let retryScheduled = false;
+    let submissionRetryNumber = 0;
 
     const invalidateNameCheck = () => {
         requestNumber += 1;
@@ -45,6 +47,8 @@
         warnedName = "";
         authorizedName = "";
         pendingSubmission = null;
+        retryScheduled = false;
+        submissionRetryNumber += 1;
     };
 
     const uppercaseName = () => {
@@ -120,6 +124,24 @@
         }
     };
 
+    const scheduleSubmission = (name, submitter) => {
+        if (retryScheduled) {
+            return;
+        }
+        retryScheduled = true;
+        const retryNumber = ++submissionRetryNumber;
+        window.setTimeout(() => {
+            if (retryNumber !== submissionRetryNumber) {
+                return;
+            }
+            retryScheduled = false;
+            if (name !== nameInput.value.trim()) {
+                return;
+            }
+            requestSubmission(name, submitter);
+        }, 0);
+    };
+
     dialog.addEventListener("close", () => {
         const submission = pendingSubmission;
         pendingSubmission = null;
@@ -151,6 +173,10 @@
             authorizedName = "";
             return;
         }
+        if (retryScheduled) {
+            event.preventDefault();
+            return;
+        }
         if (!name || warnedName === name) {
             if (dialog.open && warnedName === name) {
                 event.preventDefault();
@@ -175,7 +201,7 @@
                 openDialog();
                 return;
             }
-            requestSubmission(name, event.submitter || null);
+            scheduleSubmission(name, event.submitter || null);
         } finally {
             checkingSubmit = false;
         }

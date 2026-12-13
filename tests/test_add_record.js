@@ -10,7 +10,10 @@ function initializeAddRecord({ fetch, openOnLoad = false, createdOnLoad = false,
     const checkboxHandlers = {};
     const formHandlers = {};
     let nativeSubmissionCount = 0;
+    let blockedSubmissionCount = 0;
+    let submissionTaskActive = false;
     let lastSubmissionPromise = Promise.resolve();
+    const timers = [];
     const quantityButtons = Array.from({ length: 8 }, (_, index) => {
         const handlers = {};
         return {
@@ -61,6 +64,10 @@ function initializeAddRecord({ fetch, openOnLoad = false, createdOnLoad = false,
             formHandlers[event] = handler;
         },
         requestSubmit(submitter) {
+            if (submissionTaskActive) {
+                blockedSubmissionCount += 1;
+                return;
+            }
             dispatchSubmit(submitter);
         },
         submit() {
@@ -69,14 +76,20 @@ function initializeAddRecord({ fetch, openOnLoad = false, createdOnLoad = false,
     };
     const dispatchSubmit = (submitter) => {
         let prevented = false;
-        lastSubmissionPromise = Promise.resolve(formHandlers.submit({
+        submissionTaskActive = true;
+        const handlerResult = formHandlers.submit({
             submitter,
             preventDefault() { prevented = true; },
-        })).then(() => {
+        });
+        lastSubmissionPromise = Promise.resolve(handlerResult).then(() => {
+            submissionTaskActive = false;
             if (!prevented) {
                 nativeSubmissionCount += 1;
             }
             return prevented;
+        }, (error) => {
+            submissionTaskActive = false;
+            throw error;
         });
         return lastSubmissionPromise;
     };
@@ -123,6 +136,7 @@ function initializeAddRecord({ fetch, openOnLoad = false, createdOnLoad = false,
             setTimeout: (callback, delay) => {
                 timeoutCallback = callback;
                 timeoutDelay = delay;
+                timers.push({ callback, delay });
             },
         },
         URL,
@@ -140,11 +154,27 @@ function initializeAddRecord({ fetch, openOnLoad = false, createdOnLoad = false,
         createdPopup,
         get timeoutDelay() { return timeoutDelay; },
         get replacedUrl() { return replacedUrl; },
-        hideCreatedPopup() { timeoutCallback(); },
+        hideCreatedPopup() {
+            const timerIndex = timers.findIndex((timer) => timer.delay === 2000);
+            const [timer] = timers.splice(timerIndex, 1);
+            (timer ? timer.callback : timeoutCallback)();
+        },
         submit(submitter = { name: "add" }) { return dispatchSubmit(submitter); },
+        async runSubmissionTimers() {
+            const submissionTimers = timers.filter((timer) => timer.delay === 0);
+            for (const timer of submissionTimers) {
+                timers.splice(timers.indexOf(timer), 1);
+                timer.callback();
+            }
+            await lastSubmissionPromise;
+        },
+        get pendingSubmissionTimerCount() {
+            return timers.filter((timer) => timer.delay === 0).length;
+        },
         closeDialog() { dialog.close(); },
         get lastSubmissionPromise() { return lastSubmissionPromise; },
         get nativeSubmissionCount() { return nativeSubmissionCount; },
+        get blockedSubmissionCount() { return blockedSubmissionCount; },
         get modalOpenCount() {
             return modalOpenCount;
         },
@@ -248,8 +278,66 @@ async function runTests() {
     });
     assert.strictEqual(await available.submit(), true);
     await available.lastSubmissionPromise;
+    assert.strictEqual(available.nativeSubmissionCount, 0);
+    assert.strictEqual(available.blockedSubmissionCount, 0);
+    await available.submit();
+    await available.lastSubmissionPromise;
+    assert.strictEqual(available.pendingSubmissionTimerCount, 1);
+    await available.runSubmissionTimers();
     assert.strictEqual(available.dialog.open, false);
     assert.strictEqual(available.nativeSubmissionCount, 1);
+
+    let cachedRequestCount = 0;
+    const cachedCheck = initializeAddRecord({
+        fetch: async () => {
+            cachedRequestCount += 1;
+            return { ok: true, json: async () => ({ exists: false }) };
+        },
+    });
+    await cachedCheck.blur();
+    await cachedCheck.submit();
+    await cachedCheck.lastSubmissionPromise;
+    assert.strictEqual(cachedCheck.nativeSubmissionCount, 0);
+    await cachedCheck.runSubmissionTimers();
+    assert.strictEqual(cachedRequestCount, 1);
+    assert.strictEqual(cachedCheck.nativeSubmissionCount, 1);
+
+    let resolvePendingCheck;
+    let pendingRequestCount = 0;
+    const pendingCheck = initializeAddRecord({
+        fetch: () => {
+            pendingRequestCount += 1;
+            return new Promise((resolve) => {
+                resolvePendingCheck = resolve;
+            });
+        },
+    });
+    const pendingBlur = pendingCheck.blur();
+    const pendingSubmit = pendingCheck.submit();
+    resolvePendingCheck({ ok: true, json: async () => ({ exists: false }) });
+    await pendingBlur;
+    await pendingSubmit;
+    await pendingCheck.lastSubmissionPromise;
+    assert.strictEqual(pendingCheck.nativeSubmissionCount, 0);
+    await pendingCheck.runSubmissionTimers();
+    assert.strictEqual(pendingRequestCount, 1);
+    assert.strictEqual(pendingCheck.nativeSubmissionCount, 1);
+
+    const changedBeforeRetry = initializeAddRecord({
+        fetch: async () => ({ ok: true, json: async () => ({ exists: false }) }),
+    });
+    await changedBeforeRetry.submit();
+    await changedBeforeRetry.lastSubmissionPromise;
+    changedBeforeRetry.nameInput.value = "A different name";
+    changedBeforeRetry.input();
+    await changedBeforeRetry.runSubmissionTimers();
+    assert.strictEqual(changedBeforeRetry.nativeSubmissionCount, 0);
+    assert.strictEqual(changedBeforeRetry.blockedSubmissionCount, 0);
+
+    await changedBeforeRetry.submit();
+    await changedBeforeRetry.lastSubmissionPromise;
+    await changedBeforeRetry.runSubmissionTimers();
+    assert.strictEqual(changedBeforeRetry.nativeSubmissionCount, 1);
 
     let resolveResponse;
     const stale = initializeAddRecord({
@@ -286,6 +374,7 @@ async function runTests() {
     assert.strictEqual(failed.dialog.open, false);
     await failed.submit();
     await failed.lastSubmissionPromise;
+    await failed.runSubmissionTimers();
     assert.strictEqual(failed.nativeSubmissionCount, 1);
 
     const serverDuplicate = initializeAddRecord({ openOnLoad: true });
