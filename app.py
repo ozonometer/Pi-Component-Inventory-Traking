@@ -1,6 +1,7 @@
 import os
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timezone
 
 from flask import (
     Flask,
@@ -29,9 +30,27 @@ PACKAGE_CATEGORIES = {
     "diodes",
 }
 PACKAGE_OPTIONS = ("Through-Hole", "Surface Mount")
-SORT_FIELDS = {"name", "description", "location", "package"}
+SORT_FIELDS = {"name", "description", "location", "package", "updated"}
 SORT_DIRECTIONS = {"asc", "desc"}
 MAX_QUANTITY = 2**63 - 1
+
+
+def format_local_timestamp(value, target_timezone=None):
+    """Convert a stored UTC timestamp to local display time, retaining its offset."""
+    try:
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError):
+        return value
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    try:
+        local_timestamp = timestamp.astimezone(target_timezone)
+        offset = local_timestamp.strftime("%z")
+    except (OverflowError, ValueError):
+        return value
+    if len(offset) == 5:
+        offset = f"{offset[:3]}:{offset[3:]}"
+    return f"{local_timestamp:%Y-%m-%d %H:%M:%S} UTC{offset}"
 
 
 @contextmanager
@@ -100,6 +119,7 @@ def create_app(test_config=None):
     )
     if test_config:
         app.config.update(test_config)
+    app.add_template_filter(format_local_timestamp, "local_timestamp")
 
     database_directory = os.path.dirname(app.config["DATABASE"])
     if database_directory:
@@ -340,6 +360,7 @@ def get_record_columns(category):
     if category in PACKAGE_CATEGORIES:
         columns.append("package")
     columns.append("quantity")
+    columns.append("updated")
     return ", ".join(columns)
 
 

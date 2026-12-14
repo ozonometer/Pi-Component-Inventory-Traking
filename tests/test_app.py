@@ -2,10 +2,19 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urlsplit
 
-from app import CATEGORIES, MAX_QUANTITY, PACKAGE_CATEGORIES, PACKAGE_OPTIONS, create_app, get_db
+from app import (
+    CATEGORIES,
+    MAX_QUANTITY,
+    PACKAGE_CATEGORIES,
+    PACKAGE_OPTIONS,
+    create_app,
+    format_local_timestamp,
+    get_db,
+)
 
 
 class InventoryAppTests(unittest.TestCase):
@@ -548,12 +557,23 @@ class InventoryAppTests(unittest.TestCase):
             package="Surface Mount",
             notes="sort marker",
         )
+        with self.app.app_context():
+            with get_db() as connection:
+                connection.execute(
+                    "UPDATE diodes SET updated = ? WHERE name = ?",
+                    ("2024-01-01T00:00:00.000Z", "Zebra diode"),
+                )
+                connection.execute(
+                    "UPDATE diodes SET updated = ? WHERE name = ?",
+                    ("2024-02-01T00:00:00.000Z", "Alpha diode"),
+                )
 
         values = {
             "name": ("Alpha diode", "Zebra diode"),
             "description": ("Zebra diode", "Alpha diode"),
             "location": ("Alpha diode", "Zebra diode"),
             "package": ("Alpha diode", "Zebra diode"),
+            "updated": ("Zebra diode", "Alpha diode"),
         }
         for field, ascending_names in values.items():
             for direction, expected_names in (
@@ -574,8 +594,9 @@ class InventoryAppTests(unittest.TestCase):
                     next_direction = "desc" if direction == "asc" else "asc"
                     sort_links = self.get_sort_links(response)
                     direction_label = "descending" if next_direction == "desc" else "ascending"
+                    sort_label = "Last Modified" if field == "updated" else field.title()
                     query = parse_qs(
-                        urlsplit(sort_links[f"Sort by {field.title()} {direction_label}"]).query
+                        urlsplit(sort_links[f"Sort by {sort_label} {direction_label}"]).query
                     )
                     self.assertEqual("sort marker", query["q"][0])
                     self.assertEqual(field, query["sort"][0])
@@ -606,12 +627,24 @@ class InventoryAppTests(unittest.TestCase):
             package="",
             notes="global sort marker",
         )
+        with self.app.app_context():
+            with get_db() as connection:
+                for category, name, timestamp in (
+                    ("transistors", "Global Zebra", "2024-01-01T00:00:00.000Z"),
+                    ("diodes", "Global Empty", "2024-02-01T00:00:00.000Z"),
+                    ("modules", "Global Alpha", "2024-03-01T00:00:00.000Z"),
+                ):
+                    connection.execute(
+                        f"UPDATE {category} SET updated = ? WHERE name = ?",
+                        (timestamp, name),
+                    )
 
         values = {
             "name": ("Global Alpha", "Global Empty", "Global Zebra"),
             "description": ("Global Zebra", "Global Empty", "Global Alpha"),
             "location": ("Global Empty", "Global Alpha", "Global Zebra"),
             "package": ("Global Alpha", "Global Empty", "Global Zebra"),
+            "updated": ("Global Zebra", "Global Empty", "Global Alpha"),
         }
         for field, ascending_names in values.items():
             for direction, expected_names in (
@@ -632,14 +665,63 @@ class InventoryAppTests(unittest.TestCase):
                     next_direction = "desc" if direction == "asc" else "asc"
                     sort_links = self.get_sort_links(response)
                     direction_label = "descending" if next_direction == "desc" else "ascending"
+                    sort_label = "Last Modified" if field == "updated" else field.title()
                     query = parse_qs(
-                        urlsplit(sort_links[f"Sort by {field.title()} {direction_label}"]).query
+                        urlsplit(sort_links[f"Sort by {sort_label} {direction_label}"]).query
                     )
                     self.assertEqual("global sort marker", query["q"][0])
                     self.assertEqual(field, query["sort"][0])
                     self.assertEqual(next_direction, query["direction"][0])
 
         self.assertNotIn(b"Package", self.client.get("/inventory/modules?q=global").data)
+
+    def test_last_modified_displays_unknown_values_and_sorts_nulls_last_by_direction(self):
+        """Show a placeholder for legacy timestamps and sort them as empty values."""
+        for category in CATEGORIES:
+            name = f"Legacy {category} timestamp"
+            self.add_record(category, name=name)
+            with self.app.app_context():
+                with get_db() as connection:
+                    connection.execute(
+                        f"UPDATE {category} SET updated = NULL WHERE name = ?", (name,)
+                    )
+            response = self.client.get(f"/inventory/{category}")
+            with self.subTest(category=category):
+                self.assertEqual(200, response.status_code)
+                self.assertIn(b"Last Modified", response.data)
+                self.assertIn(b"<td>Unknown</td>", response.data)
+                sort_link = self.get_sort_links(response)[
+                    "Sort by Last Modified ascending"
+                ]
+                sort_url = urlsplit(sort_link)
+                sort_query = parse_qs(sort_url.query)
+                self.assertEqual(f"/inventory/{category}", sort_url.path)
+                self.assertEqual("updated", sort_query["sort"][0])
+                self.assertEqual("asc", sort_query["direction"][0])
+
+        self.add_record("modules", name="Known early timestamp")
+        self.add_record("modules", name="Known late timestamp")
+        with self.app.app_context():
+            with get_db() as connection:
+                connection.execute(
+                    "UPDATE modules SET updated = ? WHERE name = ?",
+                    ("2024-01-01T00:00:00.000Z", "Known early timestamp"),
+                )
+                connection.execute(
+                    "UPDATE modules SET updated = ? WHERE name = ?",
+                    ("2024-02-01T00:00:00.000Z", "Known late timestamp"),
+                )
+
+        ascending = self.client.get("/inventory/modules?sort=updated&direction=asc")
+        descending = self.client.get("/inventory/modules?sort=updated&direction=desc")
+        self.assert_record_order(
+            ascending,
+            ("Legacy modules timestamp", "Known early timestamp", "Known late timestamp"),
+        )
+        self.assert_record_order(
+            descending,
+            ("Known late timestamp", "Known early timestamp", "Legacy modules timestamp"),
+        )
 
     def test_invalid_sort_parameters_fall_back_to_name_ascending(self):
         """Ignore unsupported sort columns and directions without building SQL from them."""
@@ -858,8 +940,8 @@ class InventoryAppTests(unittest.TestCase):
                 ).fetchone(),
             )
 
-    def test_created_and_updated_timestamps_are_stored_but_not_displayed(self):
-        """Verify timestamp creation, edit behavior, validation, and UI privacy."""
+    def test_created_and_updated_timestamps_are_stored_and_updated_is_displayed(self):
+        """Verify timestamp creation, edit behavior, validation, and listing display."""
         old_timestamp = "2000-01-01T00:00:00.000Z"
         for category in CATEGORIES:
             with self.subTest(category=category):
@@ -917,9 +999,90 @@ class InventoryAppTests(unittest.TestCase):
                 listing = self.client.get(f"/inventory/{category}")
                 edit_page = self.client.get(edit_url)
                 self.assertNotIn(b"created", listing.data.lower())
-                self.assertNotIn(b"updated", listing.data.lower())
                 self.assertNotIn(b"created", edit_page.data.lower())
                 self.assertNotIn(b"updated", edit_page.data.lower())
+                display_timestamp = format_local_timestamp(updated_record["updated"])
+                self.assertIn(b"Last Modified", listing.data)
+                self.assertIn(
+                    f'<time datetime="{updated_record["updated"]}">{display_timestamp}</time>'.encode(),
+                    listing.data,
+                )
+
+    def test_local_timestamp_format_converts_utc_and_includes_offset(self):
+        """Convert UTC display values using the target timezone and retain the offset."""
+        for timestamp, offset, expected in (
+            (
+                "2024-01-15T12:30:45.000Z",
+                -6,
+                "2024-01-15 06:30:45 UTC-06:00",
+            ),
+            (
+                "2024-07-15T12:30:45.000Z",
+                -5,
+                "2024-07-15 07:30:45 UTC-05:00",
+            ),
+        ):
+            with self.subTest(timestamp=timestamp):
+                target_timezone = timezone(timedelta(hours=offset))
+                self.assertEqual(
+                    expected, format_local_timestamp(timestamp, target_timezone)
+                )
+
+        naive_timestamp = "2024-01-15T12:30:45"
+        self.assertEqual(
+            "2024-01-15 06:30:45 UTC-06:00",
+            format_local_timestamp(
+                naive_timestamp, timezone(timedelta(hours=-6))
+            ),
+        )
+        self.assertEqual(
+            "not-a-timestamp",
+            format_local_timestamp("not-a-timestamp"),
+        )
+
+        utc_timestamp = datetime.fromisoformat("2024-01-15T12:30:45+00:00")
+        local_timestamp = utc_timestamp.astimezone()
+        local_offset = local_timestamp.strftime("%z")
+        if len(local_offset) == 5:
+            local_offset = f"{local_offset[:3]}:{local_offset[3:]}"
+        self.assertEqual(
+            f"{local_timestamp:%Y-%m-%d %H:%M:%S} UTC{local_offset}",
+            format_local_timestamp("2024-01-15T12:30:45.000Z"),
+        )
+
+        try:
+            from zoneinfo import ZoneInfo
+
+            chicago_timezone = ZoneInfo("America/Chicago")
+        except (ImportError, KeyError):
+            return
+        self.assertEqual(
+            "2024-01-15 06:30:45 UTC-06:00",
+            format_local_timestamp("2024-01-15T12:30:45.000Z", chicago_timezone),
+        )
+        self.assertEqual(
+            "2024-07-15 07:30:45 UTC-05:00",
+            format_local_timestamp("2024-07-15T12:30:45.000Z", chicago_timezone),
+        )
+
+    def test_global_search_displays_last_modified_in_local_time(self):
+        """Use local display time in global search while retaining the UTC value."""
+        name = "Global local-time timestamp"
+        self.add_record("modules", name=name)
+        timestamp = "2024-01-15T12:30:45.000Z"
+        with self.app.app_context():
+            with get_db() as connection:
+                connection.execute(
+                    "UPDATE modules SET updated = ? WHERE name = ?", (timestamp, name)
+                )
+
+        response = self.client.get("/?q=Global+local-time+timestamp")
+        display_timestamp = format_local_timestamp(timestamp)
+        self.assertEqual(200, response.status_code)
+        self.assertIn(
+            f'<time datetime="{timestamp}">{display_timestamp}</time>'.encode(),
+            response.data,
+        )
 
     def test_category_crud_and_data_separation(self):
         """Exercise category isolation and the create, edit, and delete workflows."""

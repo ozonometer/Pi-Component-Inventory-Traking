@@ -10,7 +10,7 @@
 {%- endmacro %}
 <table>
     <thead>
-        <tr>{% if show_table_column %}<th scope="col">Category</th>{% endif %}{{ sort_heading('Name', 'name', sort, direction, show_table_column, search, category|default('')) }}<th scope="col">Find Datasheet</th>{{ sort_heading('Description', 'description', sort, direction, show_table_column, search, category|default('')) }}{{ sort_heading('Location', 'location', sort, direction, show_table_column, search, category|default('')) }}{% if show_package %}{{ sort_heading('Package', 'package', sort, direction, show_table_column, search, category|default('')) }}{% endif %}<th scope="col">Notes</th><th scope="col">Quantity</th><th scope="col"></th></tr>
+        <tr>{% if show_table_column %}<th scope="col">Category</th>{% endif %}{{ sort_heading('Name', 'name', sort, direction, show_table_column, search, category|default('')) }}<th scope="col">Find Datasheet</th>{{ sort_heading('Description', 'description', sort, direction, show_table_column, search, category|default('')) }}{{ sort_heading('Location', 'location', sort, direction, show_table_column, search, category|default('')) }}{% if show_package %}{{ sort_heading('Package', 'package', sort, direction, show_table_column, search, category|default('')) }}{% endif %}<th scope="col">Notes</th><th scope="col">Quantity</th>{{ sort_heading('Last Modified', 'updated', sort, direction, show_table_column, search, category|default('')) }}<th scope="col"></th></tr>
     </thead>
     <tbody>
         {% for record in records %}
@@ -31,6 +31,7 @@
                 {% if show_package %}<td>{% if record_category in package_categories %}{{ record.package }}{% endif %}</td>{% endif %}
                 <td class="notes">{{ record.notes }}</td>
                 <td>{{ record.quantity }}</td>
+                <td>{% if record.updated %}<time datetime="{{ record.updated }}">{{ record.updated|local_timestamp }}</time>{% else %}Unknown{% endif %}</td>
                 <td>
                     <div class="actions">
                         <a class="button secondary" href="{{ url_for('edit_record', category=record_category, record_id=record.id) }}">Edit</a>
