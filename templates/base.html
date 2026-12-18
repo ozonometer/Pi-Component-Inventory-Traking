@@ -39,6 +39,11 @@
         main { padding: 1.5rem clamp(1rem, 3vw, 2.5rem) 2.5rem; }
         h1, h2 { color: #d7ffd3; text-transform: uppercase; letter-spacing: 0.05em; }
         h1 { margin: 1rem 0 0.5rem; font-size: clamp(1.05rem, 3vw, 1.5rem); }
+        .inventory-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1rem; }
+        .latest-record-summary { display: flex; flex: 1 1 24rem; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; min-width: 0; margin: 1rem 0 0.5rem; padding: 0.35rem 0.5rem; border: 1px solid #609e68; color: #9dde9e; }
+        .latest-record-summary span { overflow-wrap: anywhere; }
+        .latest-record-summary strong { color: #d7ffd3; }
+        .latest-record-summary time { white-space: nowrap; }
         h2 { margin: 0 0 1rem; font-size: 0.7875rem; }
         h2::before { content: "[ "; color: #72c77a; }
         h2::after { content: " ]"; color: #72c77a; }

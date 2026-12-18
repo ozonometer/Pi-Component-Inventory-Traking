@@ -354,6 +354,23 @@ def get_record(category, record_id):
     return record
 
 
+def get_latest_modified_record(category):
+    """Return the latest record with a known modification timestamp."""
+    with get_db() as connection:
+        records = connection.execute(
+            f"SELECT {get_record_columns(category)} FROM {category} "
+            "WHERE updated IS NOT NULL AND trim(updated) != '' "
+            "ORDER BY updated DESC, id DESC",
+        ).fetchall()
+    for record in records:
+        try:
+            datetime.fromisoformat(record["updated"].replace("Z", "+00:00"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        return record
+    return None
+
+
 def get_record_columns(category):
     """Return the selected record fields, including package only where supported."""
     columns = ["id", "name", "description", "location", "notes"]
@@ -401,6 +418,7 @@ def render_inventory(
         record_created=record_created,
         package_categories=PACKAGE_CATEGORIES,
         package_options=PACKAGE_OPTIONS,
+        latest_modified_record=get_latest_modified_record(category),
     )
 
 

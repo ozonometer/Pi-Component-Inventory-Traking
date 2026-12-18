@@ -66,6 +66,91 @@ class InventoryAppTests(unittest.TestCase):
         parser.feed(response.get_data(as_text=True))
         return parser.links
 
+    def test_category_heading_shows_latest_modified_record_summary(self):
+        """Show each category's latest record even when search hides that record."""
+        older_timestamp = "2024-01-01T12:00:00.000Z"
+        latest_timestamp = "2024-01-02T12:00:00.000Z"
+        for category in CATEGORIES:
+            with self.subTest(category=category):
+                older_name = f"Older {category} record"
+                latest_name = f"Latest {category} record"
+                latest_location = "" if category == "diodes" else "Latest location"
+                latest_package = "" if category == "diodes" else "Surface Mount"
+                self.add_record(
+                    category,
+                    name=older_name,
+                    location="Old location",
+                    package="Through-Hole",
+                    quantity="2",
+                )
+                self.add_record(
+                    category,
+                    name=latest_name,
+                    location=latest_location,
+                    package=latest_package,
+                    quantity="8",
+                )
+                with self.app.app_context():
+                    with get_db() as connection:
+                        connection.execute(
+                            f"UPDATE {category} SET updated = CASE name "
+                            "WHEN ? THEN ? WHEN ? THEN ? END",
+                            (
+                                older_name,
+                                older_timestamp,
+                                latest_name,
+                                latest_timestamp,
+                            ),
+                        )
+
+                response = self.client.get(
+                    f"/inventory/{category}",
+                    query_string={"q": older_name, "sort": "name", "direction": "desc"},
+                )
+                self.assertEqual(200, response.status_code)
+                self.assertIn(f"{older_name}</td>".encode(), response.data)
+                self.assertIn(f"Name:</strong> {latest_name}".encode(), response.data)
+                expected_location = latest_location or "Unknown"
+                self.assertIn(
+                    f"Location:</strong> {expected_location}".encode(), response.data
+                )
+                self.assertIn(b"Quantity:</strong> 8", response.data)
+                self.assertIn(
+                    f'<time datetime="{latest_timestamp}">{format_local_timestamp(latest_timestamp)}</time>'.encode(),
+                    response.data,
+                )
+                if category in PACKAGE_CATEGORIES:
+                    expected_package = latest_package or "Unknown"
+                    self.assertIn(
+                        f"Package:</strong> {expected_package}".encode(), response.data
+                    )
+                else:
+                    self.assertNotIn("Package:</strong>".encode(), response.data)
+                self.assertNotIn(latest_name.encode() + b"</td>", response.data)
+                self.assertIn("latest-record-summary".encode(), response.data)
+
+    def test_category_heading_handles_empty_and_unknown_modified_timestamps(self):
+        """Do not present records with missing timestamps as the latest record."""
+        for category in CATEGORIES:
+            with self.subTest(category=category):
+                empty_listing = self.client.get(f"/inventory/{category}")
+                self.assertIn(b"No modified records yet.", empty_listing.data)
+
+        self.add_record("diodes", name="Legacy record without timestamp")
+        with self.app.app_context():
+            with get_db() as connection:
+                connection.execute(
+                    "UPDATE diodes SET updated = NULL WHERE name = ?",
+                    ("Legacy record without timestamp",),
+                )
+
+        listing = self.client.get("/inventory/diodes")
+        self.assertIn(b"No modified records yet.", listing.data)
+        validation_error = self.add_record("diodes", name="", quantity="invalid")
+        self.assertEqual(400, validation_error.status_code)
+        self.assertIn(b"No modified records yet.", validation_error.data)
+        self.assertIn(b"Name is required.", validation_error.data)
+
     def test_add_form_is_collapsed_and_reopens_with_validation_feedback(self):
         """Keep the add form closed on listings and reveal errors with submitted values."""
         for category in CATEGORIES:
@@ -1143,8 +1228,10 @@ class InventoryAppTests(unittest.TestCase):
         )
         self.assertIn(b"2N2222", self.client.get("/inventory/transistors?q=marker-place").data)
         self.assertIn(b"2N2222", self.client.get("/inventory/transistors?q=good part").data)
-        self.assertNotIn(b"2N2222", self.client.get("/inventory/transistors?q=42").data)
-        self.assertNotIn(b"2N2222", self.client.get("/inventory/transistors?q=1").data)
+        for query in ("42", "1"):
+            with self.subTest(query=query):
+                response = self.client.get(f"/inventory/transistors?q={query}")
+                self.assertIn(b"No records matched", response.data)
 
     def test_package_choices_crud_search_and_tubes_exclusion(self):
         """Verify package selection persists, searches, and remains absent for tubes."""
